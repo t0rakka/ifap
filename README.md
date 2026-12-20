@@ -46,6 +46,12 @@ a runtime-only FP16 thumbnail atlas on the GPU (256 slots of 256 × 256 pixels,
 128 MiB). Grid requests missing images in the visible area. Thumbnails can
 stay in the atlas after the full-size texture leaves the cache.
 
+After 500 ms of inactivity in View or List, iFap uses one Mango worker to
+fill empty atlas slots with nearby thumbnails. It waits for foreground
+decodes and prefetch to finish. Navigation requests cancellation. Grid
+uses the shared Vulkan decoder for any remaining gaps. Run with `--info`
+to see completed background thumbnails marked `[idle]` in the log.
+
 Yellow tags follow images across modes and clear when opening a different set or
 quitting. The lavender outline marks the active item. Only yellow tags count
 toward Ctrl+Delete. This shortcut sends tagged local files to the system

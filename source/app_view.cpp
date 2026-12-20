@@ -46,6 +46,7 @@ namespace ifap
         }
 
         m_shutdown = true;
+        m_browser.interruptIdle();
         m_texture_cache.shutdown();
     }
 
@@ -66,8 +67,39 @@ namespace ifap
         }
     }
 
+    void AppView::interruptIdle()
+    {
+        m_browser.interruptIdle();
+        m_idleTimer = false;
+        m_idleAfter = mango::Time::ms() + 500;
+    }
+
+    void AppView::warmGrid()
+    {
+        const ImageFileIndexer& files = m_texture_cache;
+        if (m_browser.mode == Mode::Grid || files.isRunning() || m_awaiting_display || m_nav_pending ||
+            m_nav_was_held || m_listKey != KEYCODE_NONE || m_mouse_translate.enable ||
+            m_mouse_scale.enable || m_texture_cache.activeDecodeCount())
+            return;
+
+        const u64 now = mango::Time::ms();
+        if (now >= m_idleAfter)
+        {
+            if (!m_browser.warmGrid(m_renderer, m_texture_cache))
+                return;
+            m_idleAfter = now + 50;
+        }
+        // The graph already drives its own timer. Don't replace its deadline.
+        if (!m_debug)
+        {
+            m_idleTimer = true;
+            m_window.requestFrameIn(double(m_idleAfter - now) / 1000.0);
+        }
+    }
+
     void AppView::commitNavigation(size_t index)
     {
+        interruptIdle();
         const ImageFileIndexer& indexer = m_texture_cache;
         const size_t count = indexer.size();
         if (!count)
@@ -364,6 +396,7 @@ namespace ifap
 
     void AppView::mode(Mode next, bool toggle)
     {
+        interruptIdle();
         if (m_browser.mode == Mode::View)
             m_browser.selected = m_current_index;
         m_mouse_translate.end();
@@ -400,6 +433,7 @@ namespace ifap
 
     void AppView::onMouseClick(int x, int y, MouseButton button, int count)
     {
+        interruptIdle();
         m_browser.point(x, y);
         if (button == MOUSEBUTTON_LEFT && count > 0)
         {
@@ -498,7 +532,11 @@ namespace ifap
 
     void AppView::onKeyRelease(Keycode code)
     {
-        if (code == m_listKey) m_listKey = KEYCODE_NONE;
+        if (code == m_listKey)
+        {
+            m_listKey = KEYCODE_NONE;
+            requestRedraw();
+        }
         if (code == KEYCODE_SPACE) m_spaceDown = false;
         if (code == KEYCODE_RETURN || code == KEYCODE_ENTER) m_enterDown = false;
         if (code == KEYCODE_DELETE) m_deleteDown = false;
@@ -506,6 +544,7 @@ namespace ifap
 
     void AppView::onKeyPress(Keycode code, u32 mask)
     {
+        interruptIdle();
         if (m_browser.mode != Mode::View && code == KEYCODE_DELETE && (mask & KEYMASK_CONTROL))
         {
             if (m_deleteDown)
@@ -625,6 +664,7 @@ namespace ifap
 
     void AppView::onDropFiles(const FileIndex& fileIndex)
     {
+        interruptIdle();
         if (fileIndex.empty())
         {
             return;
@@ -733,7 +773,14 @@ namespace ifap
 
     void AppView::onFrame(const FrameInfo& info)
     {
-        MANGO_UNREFERENCED(info);
+        // Idle CPU jobs only need the owner thread to submit an atlas upload.
+        // Leave the displayed image alone unless a real repaint was requested.
+        if (std::exchange(m_idleTimer, false) && info.trigger == FrameTrigger::Timed &&
+            mango::Time::ms() >= m_idleAfter && !isExitRequested())
+        {
+            warmGrid();
+            return;
+        }
 
         m_loop_active = true;
 
@@ -850,9 +897,9 @@ namespace ifap
         }
 
         if (texture_progress || needsContinuousUpdate())
-        {
             requestRedraw();
-        }
+        else if (!isExitRequested())
+            warmGrid();
     }
 
 } // namespace ifap

@@ -47,6 +47,8 @@ namespace ifap
         int y = -1;
 
         void reset(size_t index);
+        void interruptIdle() { thumbnails.interrupt(); }
+        bool warmGrid(VKRenderer& renderer, const TextureCache& cache) { return thumbnails.warm(renderer, cache, selected); }
         void switchTo(Mode next);
         void point(int px, int py);
         void toggle();

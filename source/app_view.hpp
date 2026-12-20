@@ -63,6 +63,10 @@ namespace ifap
 
         TextureCache m_texture_cache;
         Browser m_browser;
+        u64 m_idleAfter = 0;
+        bool m_idleTimer = false;
+        void interruptIdle();
+        void warmGrid();
         bool m_enterDown = false;
         bool m_deleteDown = false;
         bool m_spaceDown = false;
