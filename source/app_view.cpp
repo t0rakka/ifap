@@ -53,15 +53,7 @@ namespace ifap
     {
         m_left_time = 0;
         m_right_time = 0;
-        m_debug = debug;
-        m_debug_overlay.reset();
-        m_debug_next_sample_ms = 0;
-
-        if (m_debug)
-        {
-            requestRedraw();
-            scheduleDebugFrame();
-        }
+        setUsageGraph(debug);
 
         requestRedraw();
         if (initial_path.empty())
@@ -280,14 +272,23 @@ namespace ifap
         m_window.requestFrameIn(0);
     }
 
-    void AppView::scheduleDebugFrame()
+    void AppView::setUsageGraph(bool enabled)
     {
-        if (isExitRequested())
-        {
-            return;
-        }
+        m_debug = enabled;
+        m_debug_overlay.reset();
+        m_debug_next_sample_ms = 0;
+    }
 
-        m_window.requestFrameIn(1.0 / double(WorkerUtilizationOverlay::kSampleHz));
+    void AppView::updateUsageGraph()
+    {
+        const u64 now = mango::Time::ms();
+        if (now >= m_debug_next_sample_ms)
+        {
+            m_debug_overlay.tick();
+            m_debug_next_sample_ms = now + 1000 / WorkerUtilizationOverlay::kSampleHz;
+        }
+        // Avoid measuring the load of a continuous redraw loop on an idle image.
+        m_window.requestFrameIn(double(m_debug_next_sample_ms - now) / 1000.0);
     }
 
     bool AppView::isContentDisplayed() const
@@ -382,9 +383,9 @@ namespace ifap
 
     void AppView::onMouseMove(int x, int y)
     {
-        const bool overControl = m_browser.tab() >= 0 || m_browser.filter() >= 0;
+        const bool overControl = m_browser.tab() >= 0 || m_browser.filter() >= 0 || m_browser.overGraph();
         m_browser.point(x, y);
-        if (overControl || m_browser.mode == Mode::Grid || m_browser.tab() >= 0 || m_browser.filter() >= 0)
+        if (overControl || m_browser.mode == Mode::Grid || m_browser.tab() >= 0 || m_browser.filter() >= 0 || m_browser.overGraph())
             requestRedraw();
         if (m_browser.mode != Mode::View)
             return;
@@ -405,6 +406,13 @@ namespace ifap
             if (int tab = m_browser.tab(); tab >= 0)
             {
                 mode(Mode(tab));
+                return;
+            }
+            if (m_browser.overGraph())
+            {
+                if (count == 1)
+                    setUsageGraph(!m_debug);
+                requestRedraw();
                 return;
             }
             if (int filter = m_browser.filter(); filter >= 0)
@@ -675,6 +683,9 @@ namespace ifap
         if (frame_active && (beforeWidth != m_renderer.swapchainWidth() || beforeHeight != m_renderer.swapchainHeight()))
             requestRedraw();
 
+        if (frame_active && m_browser.drawThumbnails(m_renderer, m_texture_cache))
+            requestRedraw();
+
         PreviewState preview = PreviewState::Pending;
         if (frame_active && m_browser.mode != Mode::Grid)
         {
@@ -702,7 +713,7 @@ namespace ifap
                 m_renderer.drawImage(request);
         }
 
-        if (frame_active && m_debug)
+        if (frame_active && m_debug && m_browser.mode == Mode::View)
         {
             m_debug_overlay.draw(m_renderer, m_renderer.swapchainWidth(), m_renderer.swapchainHeight());
         }
@@ -713,7 +724,7 @@ namespace ifap
                 [&](iris::Widgets& ui, VkExtent2D extent)
                 {
                     m_browser.draw(ui, extent, files, m_texture_filter, m_current_task.get(),
-                                   preview);
+                                   preview, m_debug);
                 });
         }
         else
@@ -818,21 +829,10 @@ namespace ifap
         const bool defer_present = viewing && m_awaiting_display && m_current_task &&
             m_current_task->isDecoding() && !nav_held &&
             pending_bytes < (256ull << 20);
+        if (m_debug)
+            updateUsageGraph();
         if (!defer_present)
             renderFrame();
-
-        if (m_debug)
-        {
-            const u64 now = mango::Time::ms();
-            if (m_debug_next_sample_ms == 0 || now >= m_debug_next_sample_ms)
-            {
-                m_debug_overlay.tick();
-                m_debug_next_sample_ms = now + 1000 / WorkerUtilizationOverlay::kSampleHz;
-            }
-
-            scheduleDebugFrame();
-            requestRedraw();
-        }
 
         if (m_current_task && m_current_task->present_settle_frames > 0)
         {

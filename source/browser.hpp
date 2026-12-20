@@ -34,6 +34,7 @@ namespace ifap
         iris::Rect area {};
         iris::Rect tabs[3] {};
         iris::Rect filters[3] {};
+        iris::Rect graphButton {};
         void drawFiles(iris::Widgets& ui, VkExtent2D extent, const ImageFileIndexer& files, PreviewState previewState);
         void selectUnderPointer();
         size_t lastRow() const;
@@ -57,10 +58,12 @@ namespace ifap
         size_t hit() const;
         int tab() const;
         int filter() const;
+        bool overGraph() const { return visible() && mode == Mode::View && graphButton.contains(x, y); }
         bool visible() const { return !clean; }
         TextureHandle atlas() const { return mode == Mode::Grid ? thumbnails.texture() : 0; }
-        bool prepare(VKRenderer& renderer, const TextureCache& cache, float dpi);
+        bool prepare(VKRenderer& renderer, TextureCache& cache, float dpi);
+        bool drawThumbnails(VKRenderer& renderer, const TextureCache& cache) { return thumbnails.draw(renderer, cache); }
         void draw(iris::Widgets& ui, VkExtent2D extent, const ImageFileIndexer& files,
-                  TextureFilter filter, const DecodeTask* current, PreviewState previewState);
+                  TextureFilter filter, const DecodeTask* current, PreviewState previewState, bool graphEnabled);
     };
 }

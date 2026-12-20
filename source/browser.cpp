@@ -153,11 +153,13 @@ namespace ifap
         return -1;
     }
 
-    bool Browser::prepare(VKRenderer& renderer, const TextureCache& cache, float dpi)
+    bool Browser::prepare(VKRenderer& renderer, TextureCache& cache, float dpi)
     {
         const ImageFileIndexer& files = cache;
         scale = dpi;
         count = files.size();
+        if (mode != Mode::Grid)
+            thumbnails.update(renderer, cache);
         if (mode == Mode::View)
             return false;
 
@@ -219,7 +221,7 @@ namespace ifap
         auto px = [&](int n) { return ui.px(n); };
         const auto& c = ui.colors;
         const int left = px(14);
-        int y = px(283);
+        int y = px(345);
         auto line = [&](std::string_view text, iris::Color color, int points)
         {
             if (y + px(22) <= height - px(42))
@@ -267,7 +269,7 @@ namespace ifap
     }
 
     void Browser::draw(iris::Widgets& ui, VkExtent2D extent, const ImageFileIndexer& files,
-                       TextureFilter filter, const DecodeTask* current, PreviewState previewState)
+                       TextureFilter filter, const DecodeTask* current, PreviewState previewState, bool graphEnabled)
     {
         const int width = int(extent.width), height = int(extent.height);
         auto px = [&](int n) { return ui.px(n); };
@@ -280,17 +282,19 @@ namespace ifap
             const Rect image = viewport(width, height, scale);
             canvas.draw({ 0, 0, image.x, height }, c.panel);
             ui.caption({px(14), px(66), image.x - px(24), px(22)}, "FILTER", c.muted, 11);
-            const char* names[] = { "Nearest", "Bilinear", "Bicubic" };
-            for (int i = 0; i < 3; ++i)
+            auto iconButton = [&](int y, int icon, const char* label, bool active)
             {
-                Rect r { px(10), px(96 + i * 58), image.x - px(20), px(52) };
-                filters[i] = r;
-                const bool active = int(filter) == i;
+                Rect r { px(10), px(y), image.x - px(20), px(52) };
                 canvas.draw(r, active ? c.yellow : ui.hot(r) ? c.hover : c.idle, std::max(1, px(1)));
                 if (r.w >= px(48))
-                    canvas.icon({r.x + pad, r.y + pad, px(42), px(42)}, i);
-                ui.caption({r.x + px(56), r.y, r.w - px(60), r.h}, names[i], active ? c.ink : c.white);
-            }
+                    canvas.icon({r.x + pad, r.y + pad, px(42), px(42)}, icon);
+                ui.caption({r.x + px(56), r.y, r.w - px(60), r.h}, label, active ? c.ink : c.white);
+                return r;
+            };
+            const char* names[] = { "Nearest", "Bilinear", "Bicubic" };
+            for (int i = 0; i < 3; ++i)
+                filters[i] = iconButton(96 + i * 58, i, names[i], int(filter) == i);
+            graphButton = iconButton(278, 3, "Usage graph", graphEnabled);
             if (selected < count)
                 fileInfo(ui, image.x, height, files[selected], current);
             if (height > px(410))

@@ -36,7 +36,7 @@ namespace ifap
             }
         }
 
-        void printReport(const std::string& name, const TextureResult& result)
+        void printReport(const DecodeTask& task, const TextureResult& result)
         {
             const auto& info = result.info;
             const auto& r = result.report;
@@ -56,7 +56,10 @@ namespace ifap
             const double mp = double(info.source_width) * double(info.source_height) / 1e6;
             const double mps = r.ready_ms > 0.0 ? mp / (r.ready_ms / 1000.0) : 0.0;
             printLine(Print::Info, "[decode] {}: {}, {}, {}, ready {:.1f} ms ({:.0f} MP/s), visible {:.1f} ms",
-                name, size, path, r.color_source, r.ready_ms, mps, r.visible_ms);
+                task.name, size, path, r.color_source, r.ready_ms, mps, r.visible_ms);
+            printLine(Print::Info, "  read {:.1f} ms, prepare {:.1f} ms, scratch {:.1f} ms, "
+                "submitted at {:.1f} ms, GPU {:.1f} ms",
+                task.read_ms, r.prepare_ms, r.device_alloc_ms, r.submit_ms, r.gpu_ms);
         }
 
     } // namespace
@@ -284,6 +287,7 @@ namespace ifap
             return;
         }
 
+        const u64 read_start = Time::us();
         std::shared_ptr<Buffer> data;
 
         try
@@ -339,6 +343,7 @@ namespace ifap
             }
 
             data = std::move(buffer);
+            task->read_ms = double(Time::us() - read_start) / 1000.0;
         }
         catch (const std::exception& e)
         {
@@ -348,23 +353,6 @@ namespace ifap
             {
                 m_on_content_changed();
             }
-            return;
-        }
-
-        // Refuse prefetch when resident + pending destroys already fill the budget.
-        // (VkImage is deferred until GPU record, but Ready textures + file RAM still count.)
-        const size_t need = task->estimatedBytes()
-            ? task->estimatedBytes()
-            : (data->size() >= (16ull << 20)
-                ? size_t(1024ull * 1024ull * 1024ull)
-                : m_typical_image_bytes.load(std::memory_order_relaxed));
-        if (!task->priority && need &&
-            pressureBytes() + need > texture_memory_budget_bytes)
-        {
-            // Back to Pending so tickPrefetch can retry once destroys catch up.
-            task->prepare_state = PrepareState::Pending;
-            if (m_on_content_changed)
-                m_on_content_changed();
             return;
         }
 
@@ -403,6 +391,11 @@ namespace ifap
             task->decode_handle = texture.handle;
             task->header_width = int(texture.info.source_width);
             task->header_height = int(texture.info.source_height);
+            // Source dimensions describe the photo, not necessarily its VkImage.
+            const auto format = texture.info.format;
+            const size_t bpp = format == VK_FORMAT_R32G32B32A32_SFLOAT ? 16 :
+                               format == VK_FORMAT_R16G16B16A16_SFLOAT ? 8 : 4;
+            task->fitted_bytes = size_t(texture.info.width) * texture.info.height * bpp;
             task->header_ready.store(true);
 
             if (isAborting())
@@ -465,16 +458,18 @@ namespace ifap
         task->gpu_texture_ready = true;
         task->present_settle_frames = 2;
         task->prepare_state = PrepareState::Ready;
+        m_decoded.push_back(task->index);
         task->image_bytes = result.report.image_bytes
             ? result.report.image_bytes
             : size_t(result.info.width) * size_t(result.info.height) * 4;
         observeImageBytes(task->image_bytes);
         refreshCacheCost(task->index, task);
-        enforceMemoryBudget(task->index);
+        // update() enforces the budget after process(), protecting the visible
+        // index even when this callback belongs to a prefetched neighbor.
 
         if (trace_decode)
         {
-            printReport(task->name, result);
+            printReport(*task, result);
         }
     }
 
@@ -642,10 +637,10 @@ namespace ifap
             m_cache.insert(index, task, taskCost(*task));
     }
 
-    void TextureCache::enforceMemoryBudget(size_t keep_index)
+    void TextureCache::enforceMemoryBudget(size_t keep_index, size_t reserve)
     {
-        auto over = [this] {
-            return pressureBytes() > texture_memory_budget_bytes;
+        auto over = [this, reserve] {
+            return pressureBytes() + reserve > texture_memory_budget_bytes;
         };
 
         // Evictable store first. Prefer dropping unfinished work; keep Ready trail
@@ -684,6 +679,11 @@ namespace ifap
         while (over() && evictOne())
         {
         }
+
+        // Speculative reads may displace old cache entries, never active pins
+        // or work still retiring on the GPU.
+        if (reserve)
+            return;
 
         // Pin window can itself exceed the budget if it was built before typical
         // grew (mix: small headers → wide prefetch, then 16k frames fill it). Drop
@@ -991,7 +991,7 @@ namespace ifap
         m_cache.for_each(fn);
     }
 
-    void TextureCache::repin(size_t priority_index)
+    void TextureCache::repin(size_t priority_index, bool prefetchNeighbors)
     {
         const size_t count = m_indexer.size();
         if (!count)
@@ -1006,7 +1006,7 @@ namespace ifap
         desired.push_back(priority_index % count);
 
         const int dir = m_prefetch_direction ? m_prefetch_direction : 1;
-        const size_t prefetch = prefetchLimit();
+        const size_t prefetch = prefetchNeighbors ? prefetchLimit() : 0;
         for (size_t i = 0; i < prefetch; ++i)
         {
             const size_t idx = modulo(priority_index + (i + 1) * size_t(dir), count);
@@ -1102,13 +1102,6 @@ namespace ifap
             return;
         }
 
-        // Stay under the byte budget before starting another full-resolution decode
-        // (include destroy-queue backlog — those VkImages are still alive).
-        if (pressureBytes() + taskCost(*priority_task) > texture_memory_budget_bytes)
-        {
-            return;
-        }
-
         const size_t count = m_indexer.size();
         if (!count)
         {
@@ -1119,16 +1112,21 @@ namespace ifap
         {
             const size_t index = modulo(priority_index + (i + 1) * size_t(m_prefetch_direction), count);
 
-            if (auto existing = lookupTask(index))
-            {
-                // Retry a prefetch that deferred decode() under memory pressure.
-                if (existing->prepare_state.load() == PrepareState::Pending)
-                {
-                    existing->prepare_state = PrepareState::Preparing;
-                    enqueuePrepare(existing, false);
-                    return;
-                }
+            if (lookupTask(index))
                 continue;
+
+            // Reserve the unknown texture once, before inserting the task.
+            // Only the UI thread may traverse the live cache. Once inserted,
+            // taskCost() already includes this reservation in pressureBytes().
+            const size_t reserve = m_typical_image_bytes.load(std::memory_order_relaxed);
+            if (pressureBytes() + reserve > texture_memory_budget_bytes)
+            {
+                // Leave room for the immediate neighbor even in a full cache.
+                if (i != 0 || taskCost(*priority_task) + reserve > texture_memory_budget_bytes)
+                    return;
+                enforceMemoryBudget(priority_index, reserve);
+                if (pressureBytes() + reserve > texture_memory_budget_bytes)
+                    return;
             }
 
             getTexture(index);
@@ -1136,11 +1134,31 @@ namespace ifap
         }
     }
 
+    bool TextureCache::requestGridImage(size_t index)
+    {
+        // Queue only visible misses. Use the same worker, decoder and budget
+        // as View. Until the first header arrives, avoid a burst of giant files.
+        const size_t reserve = m_typical_image_bytes.load(std::memory_order_relaxed);
+        const size_t active = countActiveDecodes();
+        if (active >= (reserve ? inflightLimit() : 2))
+            return false;
+        if (pressureBytes() + reserve > texture_memory_budget_bytes)
+        {
+            if (active)
+                return false;
+            enforceMemoryBudget(index, reserve);
+        }
+        getTexture(index);
+        return true;
+    }
+
     void TextureCache::clearIndexedTasks()
     {
+        m_decoded.clear();
         m_cache.clear();
         m_pinned.clear();
         m_pin_set.clear();
+        m_prefetch_direction = 1;
         m_typical_image_bytes.store(0, std::memory_order_relaxed);
         m_display_holdout.reset();
         clearPartialReads();
@@ -1274,17 +1292,8 @@ namespace ifap
                 abortNonPriorityWork(index);
         }
 
-        auto entry = lookupTask(index);
-        if (entry)
-        {
-            if (priority && entry->prepare_state.load() == PrepareState::Pending)
-            {
-                entry->priority = true;
-                entry->prepare_state = PrepareState::Preparing;
-                enqueuePrepare(entry, true);
-            }
+        if (auto entry = lookupTask(index))
             return entry;
-        }
 
         if (index >= m_indexer.size())
         {
@@ -1313,9 +1322,6 @@ namespace ifap
         texture.sample_width = 1;
         texture.sample_height = 1;
         texture.format = PixelFormat::RGBA8_UNORM;
-
-        task->priority = priority;
-        task->prepare_state = PrepareState::Preparing;
 
         enqueuePrepare(task, priority);
         storeTask(index, task, priority);
@@ -1347,8 +1353,9 @@ namespace ifap
 
         // Observe size before repin/prefetch so a folder of huge frames clamps the
         // window on the same frame the header arrives (avoids the 45 GB ramp).
-        repin(priority_index);
-        cancelStaleDecodes(priority_index);
+        repin(priority_index, prefetch);
+        if (prefetch)
+            cancelStaleDecodes(priority_index);
         enforceMemoryBudget(priority_index);
         if (prefetch)
             tickPrefetch(priority_index);

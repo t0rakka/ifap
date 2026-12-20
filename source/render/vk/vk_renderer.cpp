@@ -229,6 +229,7 @@ namespace ifap
         VkShaderModule m_processingVertexShader = VK_NULL_HANDLE;
         VkShaderModule m_processingFragmentShaderBilinear = VK_NULL_HANDLE;
         VkShaderModule m_processingFragmentShaderBicubic = VK_NULL_HANDLE;
+        VkShaderModule m_thumbnailFragmentShader = VK_NULL_HANDLE;
         VkDescriptorSetLayout m_contentDescriptorSetLayout = VK_NULL_HANDLE;
         VkPipelineLayout m_processingPipelineLayout = VK_NULL_HANDLE;
         VkDescriptorPool m_descriptorPool = VK_NULL_HANDLE;
@@ -240,13 +241,14 @@ namespace ifap
         // swapchain image index -- the same lifetime the swapchain already fences before
         // a command buffer is re-recorded, so the block for the acquired image is idle.
         // kContentDescriptorsPerImage allows several draws per frame (e.g. cross-fade).
-        static constexpr u32 kContentDescriptorsPerImage = 8;
+        static constexpr u32 kContentDescriptorsPerImage = 16;
         std::vector<VkDescriptorSet> m_contentDescriptors;
         u32 m_contentDescriptorCursor = 0;
         VkPipeline m_pipelineBilinearBlend = VK_NULL_HANDLE;
         VkPipeline m_pipelineBilinearNoBlend = VK_NULL_HANDLE;
         VkPipeline m_pipelineBicubicBlend = VK_NULL_HANDLE;
         VkPipeline m_pipelineBicubicNoBlend = VK_NULL_HANDLE;
+        VkPipeline m_pipelineThumbnail = VK_NULL_HANDLE;
         VkShaderModule m_solidVertexShader = VK_NULL_HANDLE;
         VkShaderModule m_solidFragmentShader = VK_NULL_HANDLE;
         VkPipelineLayout m_solidPipelineLayout = VK_NULL_HANDLE;
@@ -357,7 +359,7 @@ namespace ifap
         void clearTexture(GpuTexture& texture);
         VkSampler selectSampler(TextureFilter filter) const;
         VkPipeline selectPipeline(const ImageDrawRequest& request) const;
-        void recordDraw(const ImageDrawRequest& request);
+        bool recordDraw(const ImageDrawRequest& request, GpuTexture* atlas = nullptr);
         void recordSolidRect(int x, int y, int width, int height, float r, float g, float b, float a);
         void ensureProcessingRendering();
         bool isTextureUploadComplete(TextureHandle handle) const;
@@ -483,6 +485,10 @@ namespace ifap
             if (m_processingFragmentShaderBicubic)
             {
                 vkDestroyShaderModule(m_device, m_processingFragmentShaderBicubic, nullptr);
+            }
+            if (m_thumbnailFragmentShader)
+            {
+                vkDestroyShaderModule(m_device, m_thumbnailFragmentShader, nullptr);
             }
 
             if (m_solidVertexShader)
@@ -1114,7 +1120,8 @@ namespace ifap
     {
         const VkFormat vkFormat = toVkFormat(format);
         ImageAllocation image = createImage(width, height, vkFormat,
-                    VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+                    VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                    (vkFormat == kProcessingFormat ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0));
 
         if (image.image == VK_NULL_HANDLE)
         {
@@ -1329,6 +1336,8 @@ namespace ifap
 
         m_pipelineBicubicNoBlend = createGraphicsPipeline(m_device, kProcessingFormat, m_processingPipelineLayout,
             m_processingVertexShader, m_processingFragmentShaderBicubic, false);
+        m_pipelineThumbnail = createGraphicsPipeline(m_device, kProcessingFormat, m_processingPipelineLayout,
+            m_processingVertexShader, m_thumbnailFragmentShader, false);
 
         m_pipelineSolidBlend = createGraphicsPipeline(m_device, kProcessingFormat, m_solidPipelineLayout,
             m_solidVertexShader, m_solidFragmentShader, true, true);
@@ -1452,7 +1461,8 @@ namespace ifap
         Shader processingBilinear = compiler.compile(processingBilinearSource.c_str(), ShaderStage::Fragment);
         Shader processingBicubic = compiler.compile(processingBicubicSource.c_str(), ShaderStage::Fragment);
 
-        if (!processingVertexShader || !processingBilinear || !processingBicubic)
+        Shader thumbnail = compiler.compile(shaders::thumbnailFragmentShader, ShaderStage::Fragment);
+        if (!processingVertexShader || !processingBilinear || !processingBicubic || !thumbnail)
         {
             printLine(Print::Error, "VKRenderer: shader compilation failed.");
             return;
@@ -1461,6 +1471,7 @@ namespace ifap
         m_processingVertexShader = Compiler::createShaderModule(m_device, processingVertexShader);
         m_processingFragmentShaderBilinear = Compiler::createShaderModule(m_device, processingBilinear);
         m_processingFragmentShaderBicubic = Compiler::createShaderModule(m_device, processingBicubic);
+        m_thumbnailFragmentShader = Compiler::createShaderModule(m_device, thumbnail);
 
         const std::string solidVertexSource = shaders::solidVertexShader();
         const std::string solidFragmentSource = shaders::solidFragmentShader();
@@ -1605,6 +1616,7 @@ namespace ifap
         destroy(m_pipelineBilinearNoBlend);
         destroy(m_pipelineBicubicBlend);
         destroy(m_pipelineBicubicNoBlend);
+        destroy(m_pipelineThumbnail);
         destroy(m_pipelineSolidBlend);
     }
 
@@ -1793,13 +1805,14 @@ namespace ifap
             {
                 iris::Device device { m_physicalDevice, m_device, m_graphicsQueue,
                                       m_graphicsQueueFamilyIndex, *m_allocator };
-                static constexpr const char* filters[] = {
+                static constexpr const char* icons[] = {
                     IFAP_DATA_DIR "/icons/nearest.png",
                     IFAP_DATA_DIR "/icons/bilinear.png",
                     IFAP_DATA_DIR "/icons/bicubic.png",
+                    IFAP_DATA_DIR "/icons/usage.png",
                 };
                 widgets = std::make_unique<iris::Widgets>(device,
-                    IFAP_DATA_DIR "/fonts/IBMPlexSans-Regular.ttf", filters);
+                    IFAP_DATA_DIR "/fonts/IBMPlexSans-Regular.ttf", icons);
             }
             const auto extent = swapchain().getExtent();
             const bool hdr = isHDR(swapchain().getSurfaceFormat());
@@ -1825,44 +1838,25 @@ namespace ifap
         output->resolve(commandBuffer, swapchain(), imageIndex, &options);
     }
 
-    void VKRenderer::Impl::recordDraw(const ImageDrawRequest& request)
+    bool VKRenderer::Impl::recordDraw(const ImageDrawRequest& request, GpuTexture* atlas)
     {
         GpuTexture* texture = getTexture(request.texture);
-        if (!texture || !m_frame_active)
-        {
-            return;
-        }
+        if (!texture || !texture->layout_ready || !m_frame_active)
+            return false;
 
-        if (!texture->layout_ready)
-        {
-            return;
-        }
-
-        if (!isHDR(swapchain().getSurfaceFormat()) &&
+        if (!atlas && !isHDR(swapchain().getSurfaceFormat()) &&
             request.needs_tonemap != m_content_needs_tonemap)
-        {
             updateOutputOptions(request.needs_tonemap);
-        }
 
+        // Reserve the final descriptor for the main image. Never overwrite a
+        // descriptor already referenced by another tile in this frame.
         const u32 imageIndex = m_frame.imageIndex();
-
-        // Take the next free set from this image's content-descriptor block. The block
-        // is idle (its frame retired before acquire) and each draw within the frame uses
-        // a distinct slot, so writing it never races an in-flight or already-recorded
-        // draw. Clamp on the rare overflow rather than aliasing a slot already bound this
-        // frame (which would make every draw sample the last texture).
-        const u32 blockBase = imageIndex * kContentDescriptorsPerImage;
-        const u32 slot = blockBase + std::min(m_contentDescriptorCursor, kContentDescriptorsPerImage - 1);
+        if (m_contentDescriptorCursor >= kContentDescriptorsPerImage - (atlas ? 1u : 0u))
+            return false;
+        const u32 slot = imageIndex * kContentDescriptorsPerImage + m_contentDescriptorCursor++;
         if (slot >= m_contentDescriptors.size())
-        {
-            return;
-        }
+            return false;
         VkDescriptorSet descriptor = m_contentDescriptors[slot];
-        if (m_contentDescriptorCursor < kContentDescriptorsPerImage - 1)
-        {
-            ++m_contentDescriptorCursor;
-        }
-
         VkSampler sampler = selectSampler(request.filter);
 
         VkDescriptorImageInfo imageInfo =
@@ -1884,14 +1878,13 @@ namespace ifap
 
         vkUpdateDescriptorSets(m_device, 1, &descriptorWrite, 0, nullptr);
 
-        beginProcessingRendering();
-
-        if (!m_processing_rendering_active)
+        if (!atlas)
         {
-            return;
+            beginProcessingRendering();
+            if (!m_processing_rendering_active)
+                return false;
+            m_content_drawn = true;
         }
-
-        m_content_drawn = true;
 
         // The in-flight frame's command buffer now references this texture's
         // image/view; stamp the value that frame will signal so tryDestroyTexture
@@ -1908,8 +1901,40 @@ namespace ifap
 
         VkCommandBuffer commandBuffer = frameCommandBuffer(imageIndex);
 
+        VkImageMemoryBarrier barrier { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+        if (atlas)
+        {
+            // Render just this tile, using the decoded image's sampling view
+            // (including sRGB conversion) and the existing linear FP16 pipeline.
+            beginCommandBufferRecording();
+            atlas->last_used_value = m_frame_value;
+            barrier.image = atlas->image;
+            barrier.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+            barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            barrier.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+            barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+            VkRenderingAttachmentInfo color { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
+            color.imageView = atlas->view;
+            color.imageLayout = barrier.newLayout;
+            color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            const auto& v = request.viewport;
+            VkRenderingInfo rendering { VK_STRUCTURE_TYPE_RENDERING_INFO };
+            rendering.renderArea = { { int(v.x), int(v.y) }, { u32(v.width), u32(v.height) } };
+            rendering.layerCount = 1;
+            rendering.colorAttachmentCount = 1;
+            rendering.pColorAttachments = &color;
+            vkCmdBeginRendering(commandBuffer, &rendering);
+            vkCmdSetScissor(commandBuffer, 0, 1, &rendering.renderArea);
+        }
+
         vkCmdSetViewport(commandBuffer, 0, 1, &request.viewport);
-        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, selectPipeline(request));
+        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                          atlas ? m_pipelineThumbnail : selectPipeline(request));
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_processingPipelineLayout,
             0, 1, &descriptor, 0, nullptr);
         vkCmdPushConstants(commandBuffer, m_processingPipelineLayout,
@@ -1918,7 +1943,31 @@ namespace ifap
         VkDeviceSize offset = 0;
         vkCmdBindVertexBuffers(commandBuffer, 0, 1, &m_vertexBuffer.buffer, &offset);
         vkCmdDraw(commandBuffer, 4, 1, 0, 0);
-        setDynamicViewportScissor(commandBuffer);
+        if (atlas)
+        {
+            vkCmdEndRendering(commandBuffer);
+            std::swap(barrier.oldLayout, barrier.newLayout);
+            barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+        }
+        else
+            setDynamicViewportScissor(commandBuffer);
+        return true;
+    }
+
+    bool VKRenderer::drawThumbnail(TextureHandle atlas, TextureHandle source, iris::Rect region)
+    {
+        auto* target = m_impl->getTexture(atlas);
+        if (!target || target->format != PixelFormat::RGBA16F || m_impl->m_processing_rendering_active)
+            return false;
+        ImageDrawRequest request;
+        request.texture = source;
+        request.scale = float32x2(1.0f);
+        request.translate = float32x2(0.0f);
+        request.viewport = {float(region.x), float(region.y), float(region.w), float(region.h), 0, 1};
+        return m_impl->recordDraw(request, target);
     }
 
     void VKRenderer::Impl::ensureProcessingRendering()

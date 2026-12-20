@@ -20,6 +20,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <unordered_map>
 #include <vector>
 
@@ -31,7 +32,6 @@ namespace ifap
 
     enum class PrepareState
     {
-        Pending,
         Preparing,  // file read or decode in flight
         Ready,      // texture on the GPU
         Failed,
@@ -45,7 +45,7 @@ namespace ifap
         std::string name;
         size_t index = 0;
 
-        std::atomic<PrepareState> prepare_state { PrepareState::Pending };
+        std::atomic<PrepareState> prepare_state { PrepareState::Preparing };
 
         // TextureDecoder handle while the decode is in flight (0 before decode() and
         // after the callback). The task's deleter cancels it.
@@ -55,6 +55,7 @@ namespace ifap
         // the placeholder takes the image's aspect before the pixels arrive. Promoted
         // into `texture` on the UI thread.
         size_t file_bytes = 0;
+        double read_ms = 0;
         ImageInspect details;
         int header_width = 0;
         int header_height = 0;
@@ -66,12 +67,10 @@ namespace ifap
         bool gpu_texture_ready = false;
         int present_settle_frames = 0;
 
-        // Decoded VkImage footprint once known (TextureReport::image_bytes); until
-        // then estimatedBytes() falls back to header/sample dimensions × 4.
+        // The worker publishes the fitted texture size with header_ready.
+        // The UI thread replaces the estimate with the allocation cost on completion.
+        size_t fitted_bytes = 0;
         size_t image_bytes = 0;
-
-        // True when this prepare was kicked off as the visible/priority image.
-        bool priority = false;
 
         bool isDecoding() const
         {
@@ -83,12 +82,7 @@ namespace ifap
             if (image_bytes)
                 return image_bytes;
 
-            const int w = gpu_texture_ready ? texture.sample_width : header_width;
-            const int h = gpu_texture_ready ? texture.sample_height : header_height;
-            if (w > 0 && h > 0)
-                return size_t(w) * size_t(h) * 4;
-
-            return 0;
+            return header_ready.load() ? fitted_bytes : 0;
         }
     };
 
@@ -108,6 +102,7 @@ namespace ifap
 
         // Callbacks fired since the last update(), so update() can report progress.
         int m_completed = 0;
+        std::vector<size_t> m_decoded;
 
         // Evictable background store for images outside the active window. Budgeted
         // by decoded-image bytes (not slot count) so one 16k frame costs what ~250
@@ -160,7 +155,7 @@ namespace ifap
         // One shared 1x1 placeholder texture, reused by every not-yet-ready image.
         TextureHandle m_placeholder = 0;
 
-        int m_prefetch_direction = 0;
+        int m_prefetch_direction = 1;
 
         // Partial reads use full names because removing a file shifts later indices.
         // The worker stashes a prefix when a chunked read is abandoned, and the next
@@ -188,9 +183,8 @@ namespace ifap
         // Pinned-overlay helpers (see m_pinned).
         bool isPinIndex(size_t index) const;
         std::shared_ptr<DecodeTask> lookupTask(size_t index);
-        std::shared_ptr<DecodeTask> peekTask(size_t index) const;
         void storeTask(size_t index, const std::shared_ptr<DecodeTask>& task, bool pin_overlay = false);
-        void repin(size_t priority_index);
+        void repin(size_t priority_index, bool prefetch = true);
         void forEachTask(const std::function<void(size_t, std::shared_ptr<DecodeTask>&)>& fn);
 
         void clearIndexedTasks();
@@ -216,7 +210,7 @@ namespace ifap
         void observeImageBytes(size_t bytes);
         void refreshCacheCost(size_t index, const std::shared_ptr<DecodeTask>& task);
         // keep_index: never drop this pin (visible / just-finished). size_t(-1) = cache only.
-        void enforceMemoryBudget(size_t keep_index = size_t(-1));
+        void enforceMemoryBudget(size_t keep_index, size_t reserve = 0);
 
     public:
         explicit TextureCache(VKRenderer& renderer,
@@ -236,6 +230,9 @@ namespace ifap
         // landing on the trail while the title index races ahead.
         std::shared_ptr<DecodeTask> getTexture(size_t index, bool priority = false, bool abort_others = true);
         void setPrefetchDirection(int direction);
+        std::shared_ptr<DecodeTask> peekTask(size_t index) const;
+        std::vector<size_t> takeDecoded() { return std::exchange(m_decoded, {}); }
+        bool requestGridImage(size_t index);
         size_t activeDecodeCount() const { return countActiveDecodes(); }
         size_t maxInflightDecodes() const { return inflightLimit(); }
 

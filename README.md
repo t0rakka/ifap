@@ -28,6 +28,10 @@ image-only display and the previous workspace, independently of fullscreen.
 
 - **View** shows filters and file details. Mango supplies the format, pixel
   dimensions, encoding, color information and EXIF/ICC presence where available.
+  **Usage graph** toggles a 30-second history of peak thread-pool worker
+  usage (green), process CPU (blue) and GPU (orange). It stays visible in
+  image-only mode. Sampling starts fresh when enabled and stops when disabled.
+  Use `--debug` to start with the graph enabled.
   Tagging and trash shortcuts are disabled here and in image-only display.
 - **Grid** selects the tile under the pointer, including while scrolling.
   The last selection stays active when the pointer leaves the tiles.
@@ -37,12 +41,12 @@ image-only display and the previous workspace, independently of fullscreen.
   When scrolling would hide the selection, the nearest visible row becomes
   active. Space toggles the active tag and advances one row, stopping at the end.
 
-The grid decodes visible thumbnails on Mango workers into a runtime-only
-FP16 atlas (256 slots of 256 × 256 pixels, 128 MiB). Oversized images that
-need more than 512 MiB of thumbnail decode storage show "No preview".
-JPEG thumbnails use Mango’s scaled IDCT for large images, including progressive JPEGs.
-Full-size viewing still uses the separate progressive decoder. Yellow
-tags follow images across modes and clear when opening a different set or
+View, List and Grid share one texture cache. Each decoded image can populate
+a runtime-only FP16 thumbnail atlas on the GPU (256 slots of 256 × 256 pixels,
+128 MiB). Grid requests missing images in the visible area. Thumbnails can
+stay in the atlas after the full-size texture leaves the cache.
+
+Yellow tags follow images across modes and clear when opening a different set or
 quitting. The lavender outline marks the active item. Only yellow tags count
 toward Ctrl+Delete. This shortcut sends tagged local files to the system
 trash. It skips archive members and symbolic links. Unsuccessful items stay

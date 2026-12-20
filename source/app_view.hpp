@@ -116,7 +116,8 @@ namespace ifap
         void renderFrame();
         void requestRedraw();
         void scheduleNextFrame();
-        void scheduleDebugFrame();
+        void setUsageGraph(bool enabled);
+        void updateUsageGraph();
         bool needsContinuousUpdate() const;
         bool isContentDisplayed() const;
         bool isExitRequested() const;
