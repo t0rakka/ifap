@@ -7,6 +7,8 @@
 #include "../render_backend.hpp"
 
 #include <memory>
+#include <functional>
+#include <iris/widgets.hpp>
 #include <vulkan/vulkan.h>
 #include <mango/vulkan/texture_decoder.hpp>
 
@@ -34,7 +36,8 @@ namespace ifap
         bool beginFrame(float clear_r, float clear_g, float clear_b, float clear_a, bool blend);
         void drawImage(const ImageDrawRequest& request);
         void drawSolidRect(int x, int y, int width, int height, float r, float g, float b, float a);
-        void endFrame();
+        using Overlay = std::function<void(iris::Widgets&, VkExtent2D)>;
+        void endFrame(TextureHandle atlas = 0, int x = -1, int y = -1, const Overlay& overlay = {});
 
         int swapchainWidth() const;
         int swapchainHeight() const;

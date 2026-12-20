@@ -1,0 +1,66 @@
+#pragma once
+
+#include "thumbnails.hpp"
+#include <unordered_set>
+#include <mango/window/window.hpp>
+
+namespace ifap
+{
+    enum class Mode { View, Grid, List };
+
+    enum class PreviewState { Pending, Loading, Ready, Failed };
+
+    class Browser
+    {
+        Thumbnails thumbnails;
+        std::unordered_set<size_t> tags;
+        size_t firstRow = 0;
+        size_t count = 0;
+        int wheel = 0;
+        bool reveal = true;
+        double gridRow = 0;
+        double targetRow = 0;
+        u64 lastUpdate = 0;
+        int shift = 0;
+        float scale = 1.0f;
+        size_t visibleEnd() const;
+        std::string notice;
+        Mode returnMode = Mode::View;
+        bool clean = false;
+        int columns = 1;
+        int rows = 1;
+        int cellWidth = 0;
+        int cellHeight = 0;
+        iris::Rect area {};
+        iris::Rect tabs[3] {};
+        iris::Rect filters[3] {};
+        void drawFiles(iris::Widgets& ui, VkExtent2D extent, const ImageFileIndexer& files, PreviewState previewState);
+        void selectUnderPointer();
+        size_t lastRow() const;
+        iris::Rect cell(size_t index) const;
+
+    public:
+        Mode mode = Mode::View;
+        size_t selected = 0;
+        int x = -1;
+        int y = -1;
+
+        void reset(size_t index);
+        void switchTo(Mode next);
+        void point(int px, int py);
+        void toggle();
+        iris::Rect viewport(int width, int height, float dpi) const;
+        bool trashTagged(TextureCache& cache);
+        void scroll(int delta);
+        void step(Keycode key);
+        void toggleTag(size_t index);
+        size_t hit() const;
+        int tab() const;
+        int filter() const;
+        bool visible() const { return !clean; }
+        TextureHandle atlas() const { return mode == Mode::Grid ? thumbnails.texture() : 0; }
+        bool prepare(VKRenderer& renderer, const TextureCache& cache, float dpi);
+        void draw(iris::Widgets& ui, VkExtent2D extent, const ImageFileIndexer& files,
+                  TextureFilter filter, const DecodeTask* current, PreviewState previewState);
+    };
+}

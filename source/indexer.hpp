@@ -4,6 +4,7 @@
 */
 #pragma once
 
+#include <set>
 #include <mango/core/thread.hpp>
 #include <mango/filesystem/path.hpp>
 
@@ -33,6 +34,7 @@ namespace ifap
 
         void start(const std::string& pathname);
         void stop();
+        void forget(const std::set<size_t>& indices);
 
         size_t size() const;
         std::string operator [] (size_t index) const;

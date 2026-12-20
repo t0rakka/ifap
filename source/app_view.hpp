@@ -8,6 +8,7 @@
 
 #include "context.hpp"
 #include "texture.hpp"
+#include "browser.hpp"
 #include "debug_overlay.hpp"
 #include "render/vk/vk_renderer.hpp"
 
@@ -61,6 +62,15 @@ namespace ifap
         VKRenderer& m_renderer;
 
         TextureCache m_texture_cache;
+        Browser m_browser;
+        bool m_enterDown = false;
+        bool m_deleteDown = false;
+        bool m_spaceDown = false;
+        Keycode m_listKey = KEYCODE_NONE;
+        u64 m_listRepeatAt = 0;
+        void stepList(Keycode code);
+        void mode(Mode next, bool toggle = false);
+        iris::Rect viewport() const;
 
         TextureFilter m_texture_filter = TextureFilter::BILINEAR;
         bool m_alpha_blend = true;
@@ -122,6 +132,7 @@ namespace ifap
         void onMouseMove(int x, int y);
         void onMouseClick(int x, int y, MouseButton button, int count);
         void onKeyPress(Keycode code, u32 mask);
+        void onKeyRelease(Keycode code);
         void onDropFiles(const FileIndex& index);
         void onResize(int width, int height);
         void onFrame(const FrameInfo& info);

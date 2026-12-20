@@ -308,7 +308,8 @@ namespace ifap
             if (src.size >= (16ull << 20))
                 observeImageBytes(1024ull * 1024ull * 1024ull);
 
-            PartialFileRead partial = takePartialRead(task->index);
+            const std::string key = task->path->pathname() + task->name;
+            PartialFileRead partial = takePartialRead(key);
             std::unique_ptr<Buffer> buffer;
             size_t offset = 0;
 
@@ -329,7 +330,7 @@ namespace ifap
             {
                 if (isAborting() || task.use_count() <= 1)
                 {
-                    stashPartialRead(task->index, std::move(buffer), offset);
+                    stashPartialRead(key, std::move(buffer), offset);
                     return;
                 }
 
@@ -365,6 +366,23 @@ namespace ifap
             if (m_on_content_changed)
                 m_on_content_changed();
             return;
+        }
+
+        // Reuse the compressed bytes on this worker. inspect() without a memory
+        // argument skips the full-file XMP search. Publish with header_ready.
+        task->file_bytes = data->size();
+        try
+        {
+            ImageDecoder decoder(*data, task->name);
+            task->details = decoder.inspect();
+            auto ext = detectImageFormatExtension(*data);
+            if (ext.empty())
+                ext = mango::toLower(filesystem::getExtension(task->name));
+            task->details.format = formatDisplayName(ext);
+        }
+        catch (const std::exception& e)
+        {
+            task->details.setError(e.what());
         }
 
         // The callback holds the file memory until the decode is done with it.
@@ -443,6 +461,7 @@ namespace ifap
         texture.linear = result.info.linear;
         texture.needs_tonemap = result.info.needs_tonemap;
 
+        task->iccDescription = result.report.icc_description;
         task->gpu_texture_ready = true;
         task->present_settle_frames = 2;
         task->prepare_state = PrepareState::Ready;
@@ -698,7 +717,7 @@ namespace ifap
         m_prefetch_direction = direction;
     }
 
-    void TextureCache::stashPartialRead(size_t index, std::unique_ptr<Buffer> buffer, size_t bytes)
+    void TextureCache::stashPartialRead(const std::string& key, std::unique_ptr<Buffer> buffer, size_t bytes)
     {
         if (!buffer || bytes == 0)
         {
@@ -707,7 +726,7 @@ namespace ifap
 
         std::lock_guard lock(m_partial_mutex);
 
-        m_partial_reads[index] = PartialFileRead{ std::move(buffer), bytes };
+        m_partial_reads[key] = PartialFileRead{ std::move(buffer), bytes };
 
         // Bound retained prefixes so a fast scroll across huge files cannot pin an
         // unbounded amount of host RAM. Keep the entry we just stashed; drop others
@@ -718,7 +737,7 @@ namespace ifap
             bool erased = false;
             for (auto it = m_partial_reads.begin(); it != m_partial_reads.end(); ++it)
             {
-                if (it->first != index)
+                if (it->first != key)
                 {
                     m_partial_reads.erase(it);
                     erased = true;
@@ -733,11 +752,11 @@ namespace ifap
         }
     }
 
-    TextureCache::PartialFileRead TextureCache::takePartialRead(size_t index)
+    TextureCache::PartialFileRead TextureCache::takePartialRead(const std::string& key)
     {
         std::lock_guard lock(m_partial_mutex);
 
-        auto it = m_partial_reads.find(index);
+        auto it = m_partial_reads.find(key);
         if (it == m_partial_reads.end())
         {
             return {};
@@ -1117,7 +1136,7 @@ namespace ifap
         }
     }
 
-    size_t TextureCache::setCurrentPath(const std::string& name)
+    void TextureCache::clearIndexedTasks()
     {
         m_cache.clear();
         m_pinned.clear();
@@ -1125,7 +1144,17 @@ namespace ifap
         m_typical_image_bytes.store(0, std::memory_order_relaxed);
         m_display_holdout.reset();
         clearPartialReads();
+    }
 
+    void TextureCache::forget(const std::set<size_t>& indices)
+    {
+        clearIndexedTasks();
+        m_indexer.forget(indices);
+    }
+
+    size_t TextureCache::setCurrentPath(const std::string& name)
+    {
+        clearIndexedTasks();
         std::string filename = name;
         const std::string pathname = getPath(filename);
         const std::string basename = removePath(filename);
@@ -1293,7 +1322,7 @@ namespace ifap
         return task;
     }
 
-    bool TextureCache::update(size_t priority_index, const std::shared_ptr<DecodeTask>& priority_task)
+    bool TextureCache::update(size_t priority_index, const std::shared_ptr<DecodeTask>& priority_task, bool prefetch)
     {
         if (isAborting())
         {
@@ -1321,7 +1350,8 @@ namespace ifap
         repin(priority_index);
         cancelStaleDecodes(priority_index);
         enforceMemoryBudget(priority_index);
-        tickPrefetch(priority_index);
+        if (prefetch)
+            tickPrefetch(priority_index);
 
         return m_completed > 0;
     }

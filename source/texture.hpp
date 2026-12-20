@@ -9,6 +9,7 @@
 #include "render/vk/vk_renderer.hpp"
 
 #include <mango/core/buffer.hpp>
+#include <mango/image/inspect.hpp>
 #include <mango/vulkan/texture_decoder.hpp>
 
 #include <atomic>
@@ -53,12 +54,15 @@ namespace ifap
         // Header dimensions published by the worker right after decode() returns, so
         // the placeholder takes the image's aspect before the pixels arrive. Promoted
         // into `texture` on the UI thread.
+        size_t file_bytes = 0;
+        ImageInspect details;
         int header_width = 0;
         int header_height = 0;
         std::atomic<bool> header_ready { false };
 
         // UI thread only.
         GpuTexture texture;
+        std::string iccDescription;
         bool gpu_texture_ready = false;
         int present_settle_frames = 0;
 
@@ -158,9 +162,9 @@ namespace ifap
 
         int m_prefetch_direction = 0;
 
-        // Partial file reads preserved across abort/resume. Keyed by indexer index;
-        // the worker stashes a prefix when a chunked read is abandoned, and the next
-        // prepare for that index picks it up. Bounded so fast scrolling cannot retain
+        // Partial reads use full names because removing a file shifts later indices.
+        // The worker stashes a prefix when a chunked read is abandoned, and the next
+        // prepare for that file picks it up. Bounded so fast scrolling cannot retain
         // an unbounded number of huge half-read buffers.
         struct PartialFileRead
         {
@@ -169,10 +173,10 @@ namespace ifap
         };
 
         std::mutex m_partial_mutex;
-        std::unordered_map<size_t, PartialFileRead> m_partial_reads;
+        std::unordered_map<std::string, PartialFileRead> m_partial_reads;
 
-        void stashPartialRead(size_t index, std::unique_ptr<Buffer> buffer, size_t bytes);
-        PartialFileRead takePartialRead(size_t index);
+        void stashPartialRead(const std::string& key, std::unique_ptr<Buffer> buffer, size_t bytes);
+        PartialFileRead takePartialRead(const std::string& key);
         void clearPartialReads();
 
         std::shared_ptr<DecodeTask> makeTask();
@@ -189,6 +193,7 @@ namespace ifap
         void repin(size_t priority_index);
         void forEachTask(const std::function<void(size_t, std::shared_ptr<DecodeTask>&)>& fn);
 
+        void clearIndexedTasks();
         void workerThreadMain();
         void runPrepare(const std::shared_ptr<DecodeTask>& task);
         void onDecoded(const std::weak_ptr<DecodeTask>& weak, const mango::vulkan::TextureResult& result);
@@ -223,6 +228,8 @@ namespace ifap
 
         operator const ImageFileIndexer& () const;
 
+        std::shared_ptr<mango::filesystem::Path> path() const { return m_current_path; }
+        void forget(const std::set<size_t>& indices);
         size_t setCurrentPath(const std::string& name);
         // priority: pin window + front-of-queue. abort_others: cancel sibling in-flight
         // prepares (tap / settle). Hold-to-scroll passes false so Ready frames keep
@@ -237,7 +244,7 @@ namespace ifap
         // to-scroll show mid-journey frames while the live index catches up.
         std::shared_ptr<DecodeTask> findDisplayTask(size_t index, int scroll_direction) const;
 
-        bool update(size_t priority_index, const std::shared_ptr<DecodeTask>& priority_task = {});
+        bool update(size_t priority_index, const std::shared_ptr<DecodeTask>& priority_task = {}, bool prefetch = true);
 
         // Owner thread: process() until every in-flight decode has fired its
         // callback. Used to keep a priority decode off the vsync present queue.

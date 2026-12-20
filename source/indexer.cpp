@@ -131,6 +131,21 @@ namespace ifap
         m_queue.wait();
     }
 
+    void ImageFileIndexer::forget(const std::set<size_t>& indices)
+    {
+        std::lock_guard lock(m_mutex);
+        size_t write = 0;
+        for (size_t i = 0; i < m_filenames.size(); ++i)
+        {
+            if (indices.contains(i))
+                continue;
+            if (write != i)
+                m_filenames[write] = std::move(m_filenames[i]);
+            ++write;
+        }
+        m_filenames.resize(write);
+    }
+
     size_t ImageFileIndexer::size() const
     {
         std::lock_guard<std::mutex> lock(m_mutex);

@@ -339,7 +339,8 @@ namespace ifap
         void beginProcessingRendering();
         void endProcessingRendering();
         void setDynamicViewportScissor(VkCommandBuffer commandBuffer) const;
-        void recordResolve();
+        std::unique_ptr<iris::Widgets> widgets;
+        void recordResolve(TextureHandle atlas, int x, int y, const Overlay& overlay);
         GpuTexture* getTexture(TextureHandle handle);
         const GpuTexture* getTexture(TextureHandle handle) const;
         static VkFormat toVkFormat(PixelFormat format);
@@ -372,7 +373,7 @@ namespace ifap
         bool beginFrame(float clear_r, float clear_g, float clear_b, float clear_a, bool blend);
         void drawImage(const ImageDrawRequest& request);
         void drawSolidRect(int x, int y, int width, int height, float r, float g, float b, float a);
-        void endFrame();
+        void endFrame(TextureHandle atlas, int x, int y, const Overlay& overlay);
         TextureHandle createTexture(int width, int height, PixelFormat format, const void* initial_data);
         void uploadTextureRegion(TextureHandle handle, PixelFormat format,
                                  int x, int y, int width, int height, const void* pixels);
@@ -440,6 +441,7 @@ namespace ifap
         if (m_device != VK_NULL_HANDLE)
         {
             vkDeviceWaitIdle(m_device);
+            widgets.reset();
 
             for (size_t i = 0; i < m_textures.size(); ++i)
             {
@@ -904,7 +906,7 @@ namespace ifap
         vkBeginCommandBuffer(commandBuffer, &beginInfo);
 
         const VkPipelineStageFlags srcStage = texture.layout_ready
-            ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+            ? (VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT)
             : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
 
         VkImageMemoryBarrier toTransfer =
@@ -976,7 +978,7 @@ namespace ifap
 
         vkCmdPipelineBarrier(commandBuffer,
             VK_PIPELINE_STAGE_TRANSFER_BIT,
-            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+            (VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
             0, 0, nullptr, 0, nullptr, 1, &toShader);
 
         vkEndCommandBuffer(commandBuffer);
@@ -1095,7 +1097,7 @@ namespace ifap
 
         vkCmdPipelineBarrier(commandBuffer,
             VK_PIPELINE_STAGE_TRANSFER_BIT,
-            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+            (VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
             0, 0, nullptr, 0, nullptr, 1, &toShader);
 
         vkEndCommandBuffer(commandBuffer);
@@ -1771,7 +1773,7 @@ namespace ifap
         vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
     }
 
-    void VKRenderer::Impl::recordResolve()
+    void VKRenderer::Impl::recordResolve(TextureHandle atlas, int x, int y, const Overlay& overlay)
     {
         if (!m_frame_active || !m_renderTarget || !*m_renderTarget)
         {
@@ -1783,7 +1785,44 @@ namespace ifap
         const u32 imageIndex = m_frame.imageIndex();
         VkCommandBuffer commandBuffer = frameCommandBuffer(imageIndex);
 
-        m_renderTarget->resolve(commandBuffer, swapchain(), imageIndex, &m_outputOptions);
+        RenderTarget* output = m_renderTarget.get();
+        auto options = m_outputOptions;
+        if (overlay)
+        {
+            if (!widgets)
+            {
+                iris::Device device { m_physicalDevice, m_device, m_graphicsQueue,
+                                      m_graphicsQueueFamilyIndex, *m_allocator };
+                static constexpr const char* filters[] = {
+                    IFAP_DATA_DIR "/icons/nearest.png",
+                    IFAP_DATA_DIR "/icons/bilinear.png",
+                    IFAP_DATA_DIR "/icons/bicubic.png",
+                };
+                widgets = std::make_unique<iris::Widgets>(device,
+                    IFAP_DATA_DIR "/fonts/IBMPlexSans-Regular.ttf", filters);
+            }
+            const auto extent = swapchain().getExtent();
+            const bool hdr = isHDR(swapchain().getSurfaceFormat());
+            auto* texture = atlas ? getTexture(atlas) : nullptr;
+            if (texture)
+                texture->last_used_value = std::max(texture->last_used_value, m_frame_value);
+
+            // The scene normally feeds a fragment resolve. Iris samples it in compute.
+            VkMemoryBarrier read { VK_STRUCTURE_TYPE_MEMORY_BARRIER };
+            read.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            read.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &read, 0, nullptr, 0, nullptr);
+            widgets->begin(commandBuffer, extent, output->view(), texture ? texture->view : VK_NULL_HANDLE,
+                           m_window.getContentScale(), hdr, x, y);
+            overlay(*widgets, extent);
+            output = &widgets->end(commandBuffer, extent, swapchain().frameIndex());
+            vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 0, nullptr);
+            if (!hdr && atlas)
+                options.tonemap = TonemapMode::Reinhard;
+        }
+        output->resolve(commandBuffer, swapchain(), imageIndex, &options);
     }
 
     void VKRenderer::Impl::recordDraw(const ImageDrawRequest& request)
@@ -1869,6 +1908,7 @@ namespace ifap
 
         VkCommandBuffer commandBuffer = frameCommandBuffer(imageIndex);
 
+        vkCmdSetViewport(commandBuffer, 0, 1, &request.viewport);
         vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, selectPipeline(request));
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_processingPipelineLayout,
             0, 1, &descriptor, 0, nullptr);
@@ -1878,6 +1918,7 @@ namespace ifap
         VkDeviceSize offset = 0;
         vkCmdBindVertexBuffers(commandBuffer, 0, 1, &m_vertexBuffer.buffer, &offset);
         vkCmdDraw(commandBuffer, 4, 1, 0, 0);
+        setDynamicViewportScissor(commandBuffer);
     }
 
     void VKRenderer::Impl::ensureProcessingRendering()
@@ -1938,7 +1979,7 @@ namespace ifap
         recordSolidRect(x, y, width, height, r, g, b, a);
     }
 
-    void VKRenderer::Impl::endFrame()
+    void VKRenderer::Impl::endFrame(TextureHandle atlas, int x, int y, const Overlay& overlay)
     {
         if (!m_frame_active)
         {
@@ -1960,7 +2001,7 @@ namespace ifap
             }
         }
 
-        recordResolve();
+        recordResolve(atlas, x, y, overlay);
 
         // beginDraw() acquired an image; we must always submit (even an empty buffer)
         // so renderFinished is signalled and present() can retire it. Skipping submit
@@ -2004,7 +2045,10 @@ namespace ifap
     {
         m_impl->drawSolidRect(x, y, width, height, r, g, b, a);
     }
-    void VKRenderer::endFrame() { m_impl->endFrame(); }
+    void VKRenderer::endFrame(TextureHandle atlas, int x, int y, const Overlay& overlay)
+    {
+        m_impl->endFrame(atlas, x, y, overlay);
+    }
     int VKRenderer::getMaxTextureDimension() const { return m_impl->getMaxTextureDimension(); }
     int VKRenderer::swapchainWidth() const { return m_impl->swapchainWidth(); }
     int VKRenderer::swapchainHeight() const { return m_impl->swapchainHeight(); }

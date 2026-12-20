@@ -20,12 +20,23 @@ file(GLOB sources
 )
 
 add_executable(ifap WIN32 ${sources})
+set(IFAP_DATA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/data" CACHE PATH "IFAP fonts and icons")
+target_compile_definitions(ifap PRIVATE IFAP_DATA_DIR="${IFAP_DATA_DIR}")
 
 target_include_directories(ifap PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/source)
 
+if(APPLE)
+    enable_language(OBJCXX)
+    target_sources(ifap PRIVATE source/trash_mac.mm)
+    target_link_libraries(ifap PRIVATE "-framework Foundation")
+    set_target_properties(ifap PROPERTIES OBJCXX_STANDARD 20)
+elseif(WIN32)
+    target_link_libraries(ifap PRIVATE ole32 shell32 uuid)
+endif()
+
 if(MSVC)
     target_compile_options(ifap PRIVATE
-        /W3
+        /utf-8 /W3
         $<$<CONFIG:Release>:/Ox>
     )
     target_compile_definitions(ifap PRIVATE UNICODE _UNICODE)
@@ -43,7 +54,8 @@ else()
 endif()
 
 find_package(mango REQUIRED)
-target_link_libraries(ifap PRIVATE mango::mango)
+find_package(iris 0.1 CONFIG REQUIRED)
+target_link_libraries(ifap PRIVATE mango::mango iris::iris)
 
 message(STATUS "Compiler: ${CMAKE_CXX_COMPILER_ID}")
 message(STATUS "Build: ${CMAKE_BUILD_TYPE}")

@@ -1,6 +1,6 @@
 # iFap
 
-HDR image viewer built on the [MANGO](https://github.com/t0rakka/mango) multimedia library. iFap decodes images on background worker threads, uploads them to the GPU, and displays them through a Vulkan HDR swapchain with scene-linear processing and colorspace-aware output (PQ HDR10, sRGB, and other surface formats supported by the display).
+HDR image viewer built on the [MANGO](https://github.com/t0rakka/mango) multimedia library and the [Iris](https://github.com/t0rakka/iris) Vulkan UI library. iFap decodes images on background worker threads, uploads them to the GPU, and displays them through a Vulkan HDR swapchain with scene-linear processing and colorspace-aware output (PQ HDR10, sRGB, and other surface formats supported by the display).
 
 > **Open the archive. Browse inside. Never extract.**
 >
@@ -22,16 +22,52 @@ Large images are decoded progressively; navigation stays responsive while upload
 ./ifap [image-or-folder] [--info] [--validate]
 ```
 
+iFap starts windowed. An image or folder opens in View. Launch without a
+path to get a Grid drop target. Enter toggles the active image between
+image-only display and the previous workspace, independently of fullscreen.
+
+- **View** shows filters and file details. Mango supplies the format, pixel
+  dimensions, encoding, color information and EXIF/ICC presence where available.
+  Tagging and trash shortcuts are disabled here and in image-only display.
+- **Grid** selects the tile under the pointer, including while scrolling.
+  The last selection stays active when the pointer leaves the tiles.
+  Click or press Space to toggle its tag. Press V to open it in View.
+- **List** uses keyboard selection. Hold an arrow key or Page Up/Down to repeat. Click a filename to toggle its tag
+  without moving the selection or changing the preview.
+  When scrolling would hide the selection, the nearest visible row becomes
+  active. Space toggles the active tag and advances one row, stopping at the end.
+
+The grid decodes visible thumbnails on Mango workers into a runtime-only
+FP16 atlas (256 slots of 256 × 256 pixels, 128 MiB). Oversized images that
+need more than 512 MiB of thumbnail decode storage show "No preview".
+JPEG thumbnails use Mango’s scaled IDCT for large images, including progressive JPEGs.
+Full-size viewing still uses the separate progressive decoder. Yellow
+tags follow images across modes and clear when opening a different set or
+quitting. The lavender outline marks the active item. Only yellow tags count
+toward Ctrl+Delete. This shortcut sends tagged local files to the system
+trash. It skips archive members and symbolic links. Unsuccessful items stay
+tagged. Linux uses `/usr/bin/gio trash` and leaves files alone if unavailable.
+On compact Mac keyboards use Ctrl+Fn+Delete for forward Delete.
+
 | Key | Action |
 |-----|--------|
-| `←` / `Q` | Previous image |
+| `V` / `G` / `L` | View / Grid / List |
+| Tab | Cycle modes |
+| Space | List toggles and advances. Grid toggles the selected tile. |
+| Ctrl + Delete | Move tagged local files to trash in Grid or List |
+| Enter | Toggle between the current workspace and image only |
+| Click a grid tile or list row | Toggle its tag |
+| Backspace (Mac Delete) | Return to Grid from View |
+| Arrows, Home, End, Page Up/Down | Navigate List |
+| Wheel in Grid or List | Smooth scrolling in Grid, row scrolling in List |
+| `←` / `Q` | Previous image in View |
 | `→` / `W` | Next image |
-| Left drag | Pan |
+| Left drag in View | Pan |
 | Right drag / wheel | Zoom |
 | `1` / `2` / `3` | Nearest / bilinear / bicubic filter |
 | `B` | Toggle alpha blending |
-| `F` / double-click | Fullscreen |
-| `Esc` | Quit |
+| `F` / `F11` / double-click the image in View | Toggle fullscreen |
+| `Esc` | Quit from any mode |
 
 `--info` enables decode timing and other informational console output. `--validate` enables the Vulkan validation layer.
 
@@ -115,38 +151,71 @@ These are the formats most relevant to iFap's HDR display path:
 
 `.gr8`, `.gr9`, `.mic`, `.hip`, `.pi9`, `.tip`, `.rip`, `.ice`
 
+The bundled IBM Plex Sans Regular font is distributed with
+[its license](data/fonts/OFL.txt). The font in `data/fonts/` and filter PNGs in
+`data/icons/` load directly from the checkout. To relocate both, configure
+with `-DIFAP_DATA_DIR=/path/to/data`.
+
+Future packaging work will use CMake to pack that directory into a Mango
+container beside the binary once the archiver has a unique installed command name.
+
 ## Building
 
-iFap requires a C++20 compiler and a built/install MANGO package (Vulkan, image, and window modules).
+Use a C++20 compiler, CMake 3.21 or newer, and Ninja. Install
+[MANGO](https://github.com/t0rakka/mango) with Vulkan, image and window support
+first. [Iris](https://github.com/t0rakka/iris) 0.1 depends on MANGO, and iFap
+requires both installed packages.
 
-Build and install MANGO first (sibling checkout shown; adjust paths as needed):
+### macOS and Linux
+
+Run these steps in order from a directory where you want the three checkouts.
+Both libraries install under `$HOME/.local`. CMake finds them by installation
+prefix, so the source directories can live anywhere.
+
+**1. Build and install MANGO**
 
 ```bash
 git clone https://github.com/t0rakka/mango.git
-cd mango
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build
-sudo cmake --install build
+cmake -S mango -B mango/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build mango/build
+cmake --install mango/build --prefix "$HOME/.local"
 ```
 
-Then configure and build iFap:
+**2. Build and install Iris**
+
+```bash
+git clone https://github.com/t0rakka/iris.git
+cd iris
+cmake --preset default -DCMAKE_PREFIX_PATH="$HOME/.local"
+cmake --build --preset default
+cmake --install build --prefix "$HOME/.local"
+cd ..
+```
+
+**3. Build iFap**
 
 ```bash
 git clone https://github.com/t0rakka/ifap.git
 cd ifap
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build
+cmake --preset default -DCMAKE_PREFIX_PATH="$HOME/.local"
+cmake --build --preset default
+./build/ifap
 ```
 
-If MANGO is not installed system-wide, point CMake at your build tree:
+If the libraries use different prefixes, pass both when configuring iFap
+with `-DCMAKE_PREFIX_PATH="/path/to/iris/install;/path/to/mango/install"`.
 
-```bash
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_PREFIX_PATH=/path/to/mango/build
-cmake --build build
+### Windows with vcpkg
+
+Install MANGO first. Open a Visual Studio Developer PowerShell, set
+`VCPKG_ROOT` and follow the [Iris Windows instructions](https://github.com/t0rakka/iris#windows-with-vcpkg).
+From the iFap checkout, use the same Iris installation prefix and vcpkg toolchain.
+
+```powershell
+cmake --preset vcpkg -DCMAKE_PREFIX_PATH="$HOME/iris-local"
+cmake --build --preset vcpkg
+.\build\ifap.exe
 ```
-
-The executable is `build/ifap` (or `build/ifap.exe` on Windows).
 
 ### Linux runtime note
 

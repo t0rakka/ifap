@@ -7,6 +7,7 @@
 #include "context.hpp"
 
 #include <cstdint>
+#include <vulkan/vulkan.h>
 
 namespace ifap
 {
@@ -56,6 +57,7 @@ namespace ifap
         float32x2 translate;
         float32x2 scale;
 
+        VkViewport viewport {};
         TextureFilter filter = TextureFilter::BILINEAR;
     };
 
