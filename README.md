@@ -87,6 +87,24 @@ On compact Mac keyboards use Ctrl+Fn+Delete for forward Delete.
 
 `--info` enables decode timing and other informational console output. `--validate` enables the Vulkan validation layer.
 
+### Display output
+
+iFap prefers HDR. On macOS and Windows it follows the window between HDR and
+SDR displays when Mango can identify the active output. Use `--sdr` to keep
+SDR presentation on every display. Use `--info` to log swapchain format changes.
+
+On macOS, iFap prefers extended linear sRGB and uses the screen’s current EDR
+headroom. HDR capability comes from the screen’s potential headroom, so a
+temporary reduction to 1× does not disable HDR. On platforms without display
+information, Mango uses the Vulkan surface formats.
+
+The photographic tone mapper leaves values below 75% of the output limit
+unchanged and smoothly compresses brighter highlights with the same gain for
+all three channels. The limit is reference white on SDR and the current
+headroom on supported HDR displays. With unknown HDR headroom the display
+handles highlights. Ordinary SDR images at default exposure bypass the curve
+in View. The histogram and clipping overlay measure values before this step.
+
 ### Exposure and image inspection
 
 View keeps the file details in the left sidebar. Scroll over it to reveal

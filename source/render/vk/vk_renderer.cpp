@@ -327,7 +327,6 @@ namespace ifap
         bool m_content_drawn = false;
         int m_max_texture_dimension = 0;
         float m_clear_color[4] = { 0.06f, 0.06f, 0.06f, 1.0f };
-        OutputTransformOptions m_outputOptions;
         bool m_content_needs_tonemap = false;
 
         // The unified GPU clock. Every queue submission (upload, clear, frame) signals
@@ -354,7 +353,6 @@ namespace ifap
         void createRenderTarget();
         void destroyRenderTarget();
         void ensureRenderTarget();
-        void updateOutputOptions(bool needs_tonemap);
         void beginCommandBufferRecording();
         void beginProcessingRendering();
         void endProcessingRendering();
@@ -453,7 +451,6 @@ namespace ifap
         createGeometry();
         createPipelines();
         createContentDescriptors();
-        updateOutputOptions(false);
         createRenderTarget();
     }
 
@@ -596,20 +593,7 @@ namespace ifap
         }
 
         createContentDescriptors();
-        updateOutputOptions(m_content_needs_tonemap);
         createRenderTarget();
-    }
-
-    void VKRenderer::Impl::updateOutputOptions(bool needs_tonemap)
-    {
-        const VkSurfaceFormatKHR surfaceFormat = swapchain().getSurfaceFormat();
-
-        m_outputOptions = defaultOutputOptions(surfaceFormat);
-        if (!isHDR(surfaceFormat))
-        {
-            m_outputOptions.tonemap = needs_tonemap ? TonemapMode::Reinhard : TonemapMode::None;
-        }
-        m_content_needs_tonemap = needs_tonemap;
     }
 
     VkFormat VKRenderer::Impl::toVkFormat(PixelFormat format)
@@ -1648,6 +1632,7 @@ namespace ifap
         m_command_buffer_recording = false;
         m_processing_rendering_active = false;
         m_content_drawn = false;
+        m_content_needs_tonemap = false;
 
         // beginFrame() owns the swapchain recreate + suboptimal retry, so it always
         // hands back a correctly-sized image (or an empty frame to drop). We then sync
@@ -1789,7 +1774,10 @@ namespace ifap
         VkCommandBuffer commandBuffer = frameCommandBuffer(imageIndex);
 
         RenderTarget* output = m_renderTarget.get();
-        auto options = m_outputOptions;
+        // A monitor change can replace the surface format without resizing.
+        auto options = defaultOutputOptions(swapchain().getSurfaceFormat());
+        options.tonemap = (atlas || m_content_needs_tonemap)
+            ? TonemapMode::Photographic : TonemapMode::None;
         if (overlay)
         {
             if (!widgets)
@@ -1827,8 +1815,6 @@ namespace ifap
             output = &widgets->end(commandBuffer, extent, swapchain().frameIndex());
             vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 0, nullptr);
-            if (!hdr && atlas)
-                options.tonemap = TonemapMode::Reinhard;
         }
         output->resolve(commandBuffer, swapchain(), imageIndex, &options);
     }
@@ -1867,9 +1853,9 @@ namespace ifap
         if (!texture || !texture->layout_ready || !m_frame_active)
             return false;
 
-        if (!atlas && !isHDR(swapchain().getSurfaceFormat()) &&
-            request.needs_tonemap != m_content_needs_tonemap)
-            updateOutputOptions(request.needs_tonemap);
+        if (!atlas)
+            m_content_needs_tonemap = !request.showAlpha &&
+                (request.needs_tonemap || request.adjustments.exposure > 0);
 
         // Reserve the final descriptor for the main image. Never overwrite a
         // descriptor already referenced by another tile in this frame.

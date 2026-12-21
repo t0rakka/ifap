@@ -164,6 +164,13 @@ namespace ifap
         VulkanDeviceConfig deviceConfig;
         applyRecommendedSurfaceFormats(deviceConfig,
             args.sdr ? SurfaceFormatIntent::SDR : SurfaceFormatIntent::HDR);
+#if defined(MANGO_PLATFORM_MACOS)
+        // Apple's extended linear space uses the same 1.0 = SDR white units
+        // as NSScreen headroom. Fall back to Mango's normal HDR tiers.
+        if (!args.sdr)
+            deviceConfig.preferredFormats.insert(deviceConfig.preferredFormats.begin(),
+                VkSurfaceFormatKHR {VK_FORMAT_R16G16B16A16_SFLOAT, VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT});
+#endif
 
         Instance instance = createVulkanInstance(args.validate);
         VulkanContext context(instance);
