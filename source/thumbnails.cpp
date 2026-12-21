@@ -181,6 +181,18 @@ namespace ifap
         pending.clear();
     }
 
+    void Thumbnails::remap(const IndexRemap& map)
+    {
+        interrupt(); // Discard the outstanding idle result under its old index.
+        for (auto& slot : slots)
+        {
+            slot.index = map[slot.index];
+            if (slot.index == IndexRemap::removed)
+                slot = {};
+        }
+        map.apply(pending);
+    }
+
     const iris::Rect* Thumbnails::find(size_t index) const
     {
         for (const auto& slot : slots)

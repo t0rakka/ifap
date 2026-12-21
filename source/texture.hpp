@@ -43,7 +43,7 @@ namespace ifap
         // open even if the user changes folder while this prepare is queued.
         std::shared_ptr<Path> path;
         std::string name;
-        size_t index = 0;
+        size_t index = 0; // UI thread only. Workers use the stable path and name.
 
         std::atomic<PrepareState> prepare_state { PrepareState::Preparing };
 
@@ -225,7 +225,7 @@ namespace ifap
         operator const ImageFileIndexer& () const;
 
         std::shared_ptr<mango::filesystem::Path> path() const { return m_current_path; }
-        void forget(const std::set<size_t>& indices);
+        IndexRemap forget(const std::set<size_t>& indices);
         size_t setCurrentPath(const std::string& name);
         // priority: pin window + front-of-queue. abort_others: cancel sibling in-flight
         // prepares (tap / settle). Hold-to-scroll passes false so Ready frames keep

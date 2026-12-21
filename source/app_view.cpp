@@ -439,7 +439,7 @@ namespace ifap
             m_browser.switchTo(next);
         if (m_browser.mode == Mode::List)
             m_texture_cache.setPrefetchDirection(m_nav_direction);
-        if (m_browser.mode != Mode::Grid && m_current_index != m_browser.selected)
+        if (m_browser.mode != Mode::Grid && (!m_current_task || m_current_index != m_browser.selected))
             commitNavigation(m_browser.selected);
         requestRedraw();
     }
@@ -653,10 +653,16 @@ namespace ifap
             if (m_browser.trashTagged(m_texture_cache))
             {
                 m_nav_pending = false;
-                m_current_task.reset();
+                m_current_index = m_browser.selected;
+                m_current_task = m_texture_cache.peekTask(m_current_index);
                 m_awaiting_display = false;
-                m_current_index = 0;
-                commitNavigation(m_browser.selected);
+                // Grid only needs the atlas. List needs the selected preview,
+                // but must not cancel surviving decodes just to update indices.
+                if (m_browser.mode == Mode::List && !m_current_task)
+                    m_current_task = m_texture_cache.getTexture(m_current_index, true, false);
+                if (m_browser.mode == Mode::List)
+                    m_awaiting_display = bool(m_current_task);
+                resetTransformation();
             }
             requestRedraw();
             return;

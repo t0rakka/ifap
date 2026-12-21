@@ -422,6 +422,10 @@ namespace ifap
         if (task)
         {
             task->decode_handle = 0;
+            // A worker can briefly retain an evicted task after its index
+            // has been reassigned. Never publish it to the new occupant.
+            if (lookupTask(task->index) != task)
+                task.reset();
         }
 
         if (!task || result.status != TextureStatus::Ready)
@@ -1167,10 +1171,43 @@ namespace ifap
         clearPartialReads();
     }
 
-    void TextureCache::forget(const std::set<size_t>& indices)
+    IndexRemap TextureCache::forget(const std::set<size_t>& indices)
     {
-        clearIndexedTasks();
-        m_indexer.forget(indices);
+        auto map = m_indexer.forget(indices);
+        map.apply(m_decoded);
+        map.apply(m_pin_set);
+
+        // A holdout can also be in either store. Remap each store by its
+        // original key, never by a task index that may already have changed.
+        if (m_display_holdout)
+        {
+            m_display_holdout->index = map[m_display_holdout->index];
+            if (m_display_holdout->index == IndexRemap::removed)
+                m_display_holdout.reset();
+        }
+
+        decltype(m_pinned) pinned;
+        for (const auto& [old, task] : m_pinned)
+        {
+            task->index = map[old];
+            if (task->index != IndexRemap::removed)
+                pinned.emplace(task->index, task);
+        }
+        m_pinned.swap(pinned);
+
+        // Rebuild just the keys, retaining original GPU handles, in-flight
+        // tasks, cost accounting and LRU order (insert puts each item first).
+        decltype(m_cache) cache(m_cache.budget());
+        for (auto it = m_cache.end(); it != m_cache.begin(); )
+        {
+            --it;
+            auto& task = it->value;
+            task->index = map[it->key];
+            if (task->index != IndexRemap::removed)
+                cache.insert(task->index, task, it->cost);
+        }
+        m_cache = std::move(cache);
+        return map;
     }
 
     size_t TextureCache::setCurrentPath(const std::string& name)

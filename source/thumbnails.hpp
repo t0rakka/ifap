@@ -35,6 +35,7 @@ namespace ifap
 
     public:
         void reset();
+        void remap(const IndexRemap& map);
         void interrupt();
         bool warm(VKRenderer& renderer, const TextureCache& cache, size_t selected);
         bool update(VKRenderer& renderer, TextureCache& cache, size_t first = 0, size_t end = 0);

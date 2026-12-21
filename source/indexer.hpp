@@ -5,11 +5,27 @@
 #pragma once
 
 #include <set>
+#include <vector>
 #include <mango/core/thread.hpp>
 #include <mango/filesystem/path.hpp>
 
 namespace ifap
 {
+
+    // Produced while compacting the file list. All consumers use the same
+    // old indices, even if the indexer is still appending another folder.
+    struct IndexRemap
+    {
+        static constexpr size_t removed = size_t(-1);
+        std::vector<size_t> indices;
+
+        size_t operator[](size_t old) const
+        {
+            return old < indices.size() ? indices[old] : removed;
+        }
+
+        void apply(std::vector<size_t>& entries) const;
+    };
 
     class ImageFileIndexer
     {
@@ -34,7 +50,7 @@ namespace ifap
 
         void start(const std::string& pathname);
         void stop();
-        void forget(const std::set<size_t>& indices);
+        IndexRemap forget(const std::set<size_t>& indices);
 
         size_t size() const;
         std::string operator [] (size_t index) const;

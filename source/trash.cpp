@@ -111,23 +111,19 @@ namespace ifap
             return false;
 
         // Compact all index-based state together. Failed entries remain tagged.
-        size_t skipped = 0;
+        const auto map = cache.forget(removed);
+        thumbnails.remap(map);
         std::unordered_set<size_t> remaining;
-        const auto oldSelected = selected;
-        for (size_t i = 0; i < count; ++i)
-        {
-            if (i == oldSelected)
-                selected = i - skipped;
-            if (removed.contains(i))
-                ++skipped;
-            else if (tags.contains(i))
-                remaining.insert(i - skipped);
-        }
+        for (size_t index : tags)
+            if (map[index] != IndexRemap::removed)
+                remaining.insert(map[index]);
         tags.swap(remaining);
-        cache.forget(removed);
-        thumbnails.reset();
+
+        // Keep the selected file, or advance over deleted neighbors.
+        while (selected < map.indices.size() && map[selected] == IndexRemap::removed)
+            ++selected;
         count = files.size();
-        selected = count ? std::min(selected, count - 1) : 0;
+        selected = count ? std::min(map[selected], count - 1) : 0;
         reveal = true;
         return true;
     }
