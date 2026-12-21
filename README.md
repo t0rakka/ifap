@@ -55,8 +55,8 @@ decodes and prefetch to finish. Navigation requests cancellation. Grid
 uses the shared Vulkan decoder for any remaining gaps. Run with `--info`
 to see completed background thumbnails marked `[idle]` in the log.
 
-Yellow tags follow images across modes and clear when opening a different set or
-quitting. The lavender outline marks the active item. Only yellow tags count
+Tags follow images across modes and clear when opening a different set or
+quitting. The lavender outline marks the active item. Only tagged files count
 toward Ctrl+Delete. This shortcut sends tagged local files to the system
 trash. It skips archive members and symbolic links. Unsuccessful items stay
 tagged. Linux uses `/usr/bin/gio trash` and leaves files alone if unavailable.
@@ -125,7 +125,7 @@ They leave files, thumbnails, List previews and the alpha mask unchanged.
   reference white. The default +3 EV represents 8× white. This is a manual
   inspection target independent of the physical display peak.
 - **Histogram** shows exposed luminance before sharpening and display mapping.
-  The horizontal axis spans −12 to +8 EV with yellow at reference white and
+  The horizontal axis spans −12 to +8 EV with the accent color at reference white and
   red at the enabled clipping threshold. A single channel can exceed the
   threshold even when luminance stays below it. Heights use logarithmic counts.
   The GPU samples the whole decoded texture up to a 1024 × 1024 grid, so tiny

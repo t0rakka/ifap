@@ -3,6 +3,7 @@
     Copyright 2013-2026 Twilight 3D Finland Oy. All rights reserved.
 */
 #include "app_view.hpp"
+#include "theme.hpp"
 
 #include <cmath>
 #include <string>
@@ -887,7 +888,8 @@ namespace ifap
         auto rect = [&](int x, int y, int w, int h, bool accent = false)
         {
             m_renderer.drawSolidRect(box.x + x, m_renderer.swapchainHeight() - box.y - y - h,
-                w, h, accent ? 1.0f : 0, accent ? 0.72f : 0, 0, mini.opacity * (accent ? 1 : 0.58f));
+                w, h, accent ? theme::accent.x : 0, accent ? theme::accent.y : 0,
+                accent ? theme::accent.z : 0, mini.opacity * (accent ? 1 : 0.58f));
         };
         rect(0, 0, box.w, t);
         rect(0, b, box.w, box.h - b);
@@ -913,7 +915,7 @@ namespace ifap
         else if (files.isRunning())
             m_window.requestFrameIn(0.060);
 
-        const bool frame_active = m_renderer.beginFrame(0.06f, 0.06f, 0.06f, 1.0f);
+        const bool frame_active = m_renderer.beginFrame(theme::background, theme::background, theme::background, 1.0f);
 
         if (frame_active && (beforeWidth != m_renderer.swapchainWidth() || beforeHeight != m_renderer.swapchainHeight()))
             requestRedraw();

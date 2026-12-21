@@ -562,7 +562,8 @@ namespace ifap
                 const int size = r.h - 2 * inset;
                 if (r.w >= r.h)
                     canvas.icon({r.x + inset, r.y + inset, size, size}, icon);
-                ui.caption({r.x + r.h + pad, r.y, r.w - r.h - pad, r.h}, label, active ? c.ink : c.white, 12);
+                const int points = active && ui.px(12) < 16 ? 13 : 12;
+                ui.caption({r.x + r.h + pad, r.y, r.w - r.h - pad, r.h}, label, active ? c.ink : c.white, points);
                 return r;
             };
             const char* names[] = { "Nearest", "Bilinear", "Bicubic", "Catmull-Rom", "Lanczos 3" };

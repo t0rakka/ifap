@@ -7,6 +7,7 @@ layout(push_constant) uniform Push
 {
     layout(offset = 28) int flags;
     layout(offset = 48) float ceiling;
+    layout(offset = 52) float accent[3];
 } pc;
 
 void main()
@@ -24,7 +25,7 @@ void main()
     float ev = uv.x * 20.0 - 12.0;
     if (uv.y > 1.0 - h)
         color = mask ? vec3(0.75) : mix(vec3(0.13,0.52,0.93), vec3(0.51,0.90,1), 1.0 - uv.y);
-    if (!mask && abs(ev) < pixel * 12.0) color = vec3(1,0.77,0.03);
+    if (!mask && abs(ev) < pixel * 12.0) color = vec3(pc.accent[0], pc.accent[1], pc.accent[2]);
     if (!mask && (pc.flags & 16) != 0 && abs(ev - log2(pc.ceiling)) < pixel * 15.0)
         color = vec3(1,0.06,0.08);
     outColor = vec4(color,1);

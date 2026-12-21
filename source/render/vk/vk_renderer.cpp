@@ -3,6 +3,7 @@
     Copyright 2013-2026 Twilight 3D Finland Oy. All rights reserved.
 */
 #include "vk_renderer.hpp"
+#include "theme.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -34,6 +35,7 @@ namespace ifap
             float gain;
             float sharpen;
             float ceiling;
+            float accent[3];
         };
 
         struct SolidPushConstants
@@ -43,7 +45,7 @@ namespace ifap
         };
 
         static_assert(offsetof(ProcessingPushConstants, texScale) == 16);
-        static_assert(sizeof(ProcessingPushConstants) == 52);
+        static_assert(sizeof(ProcessingPushConstants) == 64);
 
         constexpr VkFormat kProcessingFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 
@@ -326,7 +328,7 @@ namespace ifap
         bool m_processing_rendering_active = false;
         bool m_content_drawn = false;
         int m_max_texture_dimension = 0;
-        float m_clear_color[4] = { 0.06f, 0.06f, 0.06f, 1.0f };
+        float m_clear_color[4] = { theme::background, theme::background, theme::background, 1.0f };
         bool m_content_needs_tonemap = false;
 
         // The unified GPU clock. Every queue submission (upload, clear, frame) signals
@@ -1784,18 +1786,7 @@ namespace ifap
             {
                 iris::Device device { m_physicalDevice, m_device, m_graphicsQueue,
                                       m_graphicsQueueFamilyIndex, *m_allocator };
-                static constexpr const char* icons[] = {
-                    IFAP_DATA_DIR "/icons/nearest.png",
-                    IFAP_DATA_DIR "/icons/bilinear.png",
-                    IFAP_DATA_DIR "/icons/bicubic.png",
-                    IFAP_DATA_DIR "/icons/catmull.png",
-                    IFAP_DATA_DIR "/icons/lanczos.png",
-                    IFAP_DATA_DIR "/icons/usage.png",
-                    IFAP_DATA_DIR "/icons/alpha.png",
-                    IFAP_DATA_DIR "/icons/color.png",
-                };
-                widgets = std::make_unique<iris::Widgets>(device,
-                    IFAP_DATA_DIR "/fonts/IBMPlexSans-Regular.ttf", icons);
+                widgets = std::make_unique<iris::Widgets>(device, theme::font, theme::icons);
             }
             const auto extent = swapchain().getExtent();
             const bool hdr = isHDR(swapchain().getSurfaceFormat());
@@ -1811,6 +1802,7 @@ namespace ifap
                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &read, 0, nullptr, 0, nullptr);
             widgets->begin(commandBuffer, extent, output->view(), texture ? texture->view : VK_NULL_HANDLE,
                            m_window.getContentScale(), hdr, x, y);
+            theme::apply(widgets->colors);
             overlay(*widgets, extent);
             output = &widgets->end(commandBuffer, extent, swapchain().frameIndex());
             vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
@@ -1981,6 +1973,9 @@ namespace ifap
         vkCmdDraw(commandBuffer, 4, 1, 0, 0);
         if (histogram)
         {
+            push.accent[0] = theme::accent.x;
+            push.accent[1] = theme::accent.y;
+            push.accent[2] = theme::accent.z;
             push.transform[0] = push.transform[1] = 0;
             push.transform[2] = push.transform[3] = 1;
             vkCmdPushConstants(commandBuffer, m_processingPipelineLayout, stages, 0, sizeof(push), &push);
