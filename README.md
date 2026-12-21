@@ -213,12 +213,9 @@ These are the formats most relevant to iFap's HDR display path:
 
 The bundled IBM Plex Sans Regular font is distributed with
 [its license](data/fonts/OFL.txt). iFap loads fonts, icons and GLSL shaders from
-`data/fonts/`, `data/icons/` and `data/shaders/`. Restart iFap to recompile
-edited shaders. To relocate all assets together, configure
-with `-DIFAP_DATA_DIR=/path/to/data`.
-
-Future packaging work will use CMake to pack that directory into a Mango
-container beside the binary once the archiver has a unique installed command name.
+`../data/` relative to the binary (`data/fonts/`, `data/icons/`, `data/shaders/`).
+If `ifap.hbs` sits next to the executable, that Mango container is the asset
+source instead. Restart iFap to recompile edited shaders.
 
 ## Building
 

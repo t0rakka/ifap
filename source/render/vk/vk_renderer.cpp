@@ -3,6 +3,7 @@
     Copyright 2013-2026 Twilight 3D Finland Oy. All rights reserved.
 */
 #include "vk_renderer.hpp"
+#include "assets.hpp"
 #include "theme.hpp"
 
 #include <algorithm>
@@ -1461,14 +1462,14 @@ namespace ifap
 
         auto compile = [&](const char* name, ShaderStage stage)
         {
-            const std::string path = IFAP_DATA_DIR "/shaders/" + std::string(name);
-            filesystem::File file(path);
+            const std::string filename = std::string("shaders/") + name;
+            filesystem::File file(assets::data(), filename);
             if (!file.size())
-                MANGO_EXCEPTION("Empty shader file: {}", path);
+                MANGO_EXCEPTION("Empty shader file: {}", filename);
             std::string_view source(reinterpret_cast<const char*>(file.data()), size_t(file.size()));
             Shader shader = compiler.compile(source, stage);
             if (!shader)
-                MANGO_EXCEPTION("Failed to compile {}: {}", path, shader.log);
+                MANGO_EXCEPTION("Failed to compile {}: {}", filename, shader.log);
             return shader;
         };
 
@@ -1786,7 +1787,7 @@ namespace ifap
             {
                 iris::Device device { m_physicalDevice, m_device, m_graphicsQueue,
                                       m_graphicsQueueFamilyIndex, *m_allocator };
-                widgets = std::make_unique<iris::Widgets>(device, theme::font, theme::icons);
+                widgets = std::make_unique<iris::Widgets>(device, assets::data(), theme::fontFile, theme::iconFiles);
             }
             const auto extent = swapchain().getExtent();
             const bool hdr = isHDR(swapchain().getSurfaceFormat());

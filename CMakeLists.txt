@@ -20,8 +20,6 @@ file(GLOB sources
 )
 
 add_executable(ifap WIN32 ${sources})
-set(IFAP_DATA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/data" CACHE PATH "IFAP fonts, icons and shaders")
-target_compile_definitions(ifap PRIVATE IFAP_DATA_DIR="${IFAP_DATA_DIR}")
 
 target_include_directories(ifap PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/source)
 

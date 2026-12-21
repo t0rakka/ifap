@@ -23,15 +23,15 @@ namespace ifap::theme
         colors.disabledField = colors.lavender * 0.22f + colors.panel * 0.78f;
     }
 
-    inline constexpr const char* font = IFAP_DATA_DIR "/fonts/IBMPlexSans-Regular.ttf";
-    inline constexpr const char* icons[] = {
-        IFAP_DATA_DIR "/icons/nearest.png",
-        IFAP_DATA_DIR "/icons/bilinear.png",
-        IFAP_DATA_DIR "/icons/bicubic.png",
-        IFAP_DATA_DIR "/icons/catmull.png",
-        IFAP_DATA_DIR "/icons/lanczos.png",
-        IFAP_DATA_DIR "/icons/usage.png",
-        IFAP_DATA_DIR "/icons/alpha.png",
-        IFAP_DATA_DIR "/icons/color.png",
+    inline constexpr const char* fontFile = "fonts/IBMPlexSans-Regular.ttf";
+    inline constexpr const char* iconFiles[] = {
+        "icons/nearest.png",
+        "icons/bilinear.png",
+        "icons/bicubic.png",
+        "icons/catmull.png",
+        "icons/lanczos.png",
+        "icons/usage.png",
+        "icons/alpha.png",
+        "icons/color.png",
     };
 }

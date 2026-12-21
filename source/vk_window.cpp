@@ -4,6 +4,7 @@
 */
 #include "window.hpp"
 #include "app_view.hpp"
+#include "assets.hpp"
 #include "render/vk/vk_renderer.hpp"
 
 #include <mango/core/system.hpp>
@@ -154,6 +155,8 @@ namespace ifap
         {
             printEnable(Print::Info, true);
         }
+
+        assets::initialize();
 
         std::string_view initial_path;
         if (!commands.positionals().empty())
