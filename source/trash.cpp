@@ -4,6 +4,7 @@
 #include <set>
 
 #if defined(_WIN32)
+#include <shellapi.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
 #elif defined(__linux__)
