@@ -11,6 +11,9 @@ layout(push_constant) uniform Push
     layout(offset = 28) int flags;
     layout(offset = 32) float checkerSize;
     layout(offset = 36) float opacity;
+    layout(offset = 40) float gain;
+    layout(offset = 44) float sharpen;
+    layout(offset = 48) float ceiling;
 } pc;
 
 void main()

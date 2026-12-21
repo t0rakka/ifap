@@ -1,0 +1,49 @@
+#version 450
+
+layout(local_size_x = 16, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D source;
+layout(std430, binding = 1) buffer Histogram { uint bins[256]; uint peak; };
+layout(push_constant) uniform Push
+{
+    layout(offset = 28) int flags;
+    layout(offset = 40) float gain;
+} pc;
+
+shared uint localBins[256];
+
+void main()
+{
+    uint id = gl_LocalInvocationIndex;
+    localBins[id] = localBins[id + 128] = 0;
+    barrier();
+
+    // Cap cost for gigapixel sources. Each workgroup covers 64 x 32 samples.
+    ivec2 size = textureSize(source, 0);
+    ivec2 grid = min(size, ivec2(1024));
+    for (int y = 0; y < 32; y += 8)
+    for (int x = 0; x < 64; x += 16)
+    {
+        ivec2 p = ivec2(gl_WorkGroupID.xy) * ivec2(64,32) + ivec2(gl_LocalInvocationID.xy) + ivec2(x,y);
+        if (any(greaterThanEqual(p, grid))) continue;
+        vec4 c = texelFetch(source, ivec2((vec2(p) + 0.5) * vec2(size) / vec2(grid)), 0);
+        bool mask = (pc.flags & 1) != 0;
+        if (!mask && (pc.flags & 2) != 0)
+        {
+            if (c.a <= 0.0) continue;
+            if ((pc.flags & 4) != 0) c.rgb /= c.a;
+        }
+        float value = mask ? c.a : dot(c.rgb, vec3(0.2126,0.7152,0.0722)) * pc.gain;
+        float u = mask ? value : (log2(max(value, 1e-8)) + 12.0) / 20.0;
+        atomicAdd(localBins[uint(clamp(u * 256.0, 0.0, 255.0))], 1);
+    }
+    barrier();
+    for (uint i = id; i < 256; i += 128)
+    {
+        uint n = localBins[i];
+        if (n != 0)
+        {
+            uint total = atomicAdd(bins[i], n) + n;
+            atomicMax(peak, total);
+        }
+    }
+}

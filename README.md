@@ -87,6 +87,28 @@ On compact Mac keyboards use Ctrl+Fn+Delete for forward Delete.
 
 `--info` enables decode timing and other informational console output. `--validate` enables the Vulkan validation layer.
 
+### Exposure and image inspection
+
+View keeps the file details in the left sidebar. Scroll over it to reveal
+additional rows in short windows. Drag the controls below the image or use
+the wheel over a slider for fine steps. Click a value to reset it.
+These adjustments persist across images in View, including image-only display.
+They leave files, thumbnails, List previews and the alpha mask unchanged.
+
+- **Exposure** applies −10 to +10 EV in linear light before display mapping.
+  Each stop doubles or halves the signal.
+- **Sharpen** adds local contrast after resampling. Start at 0% for the original filter.
+- **Clipping** toggles diagonal stripes. Red marks any channel above the chosen
+  threshold and blue marks negative channels. The threshold is relative to
+  reference white. The default +3 EV represents 8× white. This is a manual
+  inspection target independent of the physical display peak.
+- **Histogram** shows exposed luminance before sharpening and display mapping.
+  The horizontal axis spans −12 to +8 EV with yellow at reference white and
+  red at the enabled clipping threshold. A single channel can exceed the
+  threshold even when luminance stays below it. Heights use logarithmic counts.
+  The GPU samples the whole decoded texture up to a 1024 × 1024 grid, so tiny
+  highlights can be missed. Alpha mode shows a linear 0–1 coverage axis.
+
 ### Archives and containers
 
 This is where MANGO earns its keep. iFap does not shell out to `unzip` or spawn extractors — the viewer opens the container, indexes what's inside, and streams individual members through the image decoders directly.

@@ -23,6 +23,14 @@ namespace ifap
 
     enum class AlphaMode { Auto, Straight, Premultiplied };
 
+    struct Adjustments
+    {
+        float exposure = 0;
+        float sharpen = 0;
+        float headroom = 3;
+        bool clipping = false;
+    };
+
     struct ViewOptions
     {
         TextureFilter filter = TextureFilter::BILINEAR;
@@ -30,6 +38,7 @@ namespace ifap
         bool checker = true;
         bool mask = false;
         bool actualSize = false;
+        Adjustments adjustments;
     };
 
     enum class PixelFormat
@@ -75,6 +84,8 @@ namespace ifap
         bool premultiplied = false;
         bool hasAlpha = false;
         float opacity = 1.0f;
+        Adjustments adjustments;
+        VkViewport histogram {};
         VkViewport viewport {};
         TextureFilter filter = TextureFilter::BILINEAR;
     };

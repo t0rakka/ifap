@@ -447,7 +447,7 @@ namespace ifap
     {
         auto overControl = [&] {
             return m_browser.tab() >= 0 || m_browser.filter() >= 0 ||
-                   m_browser.control() != KEYCODE_NONE || m_browser.overGraph();
+                   m_browser.control() != KEYCODE_NONE || m_browser.overGraph() || m_browser.overAdjustments();
         };
         bool wasOverControl = overControl();
         m_browser.point(x, y);
@@ -455,6 +455,11 @@ namespace ifap
             requestRedraw();
         if (m_browser.mode != Mode::View)
             return;
+        if (m_browser.drag(m_options))
+        {
+            requestRedraw();
+            return;
+        }
         if (m_dragOverview)
         {
             navigate(x, y);
@@ -473,6 +478,11 @@ namespace ifap
     {
         interruptIdle();
         m_browser.point(x, y);
+        if (m_browser.adjust(m_options, button, count))
+        {
+            requestRedraw();
+            return;
+        }
         if (button == MOUSEBUTTON_LEFT && count > 0)
         {
             if (int tab = m_browser.tab(); tab >= 0)
@@ -852,6 +862,7 @@ namespace ifap
         m_overview = box;
 
         ImageDrawRequest mini = request;
+        mini.histogram = {};
         mini.viewport = {float(box.x), float(box.y), float(box.w), float(box.h), 0, 1};
         mini.scale = float32x2(1.0f);
         mini.translate = float32x2(0.0f);
@@ -928,6 +939,15 @@ namespace ifap
                 request.translate = float32x2(0.0f);
             }
             const auto view = viewport();
+            if (m_browser.mode == Mode::View)
+            {
+                request.adjustments = m_options.adjustments;
+                if (view.y + view.h < m_renderer.swapchainHeight())
+                {
+                    auto h = m_browser.histogram(view);
+                    request.histogram = {float(h.x), float(h.y), float(h.w), float(h.h), 0, 1};
+                }
+            }
             request.viewport = {float(view.x), float(view.y), float(view.w), float(view.h), 0.0f, 1.0f};
             if (request.texture && view.w > 0 && view.h > 0)
             {

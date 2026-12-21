@@ -35,6 +35,12 @@ namespace ifap
         int cellHeight = 0;
         iris::Rect area {};
         iris::Rect preview {};
+        iris::Rect sliders[3] {}, values[3] {}, clipButton {};
+        int dragging = -1;
+        int sidebarOffset = 0;
+        int sidebarLimit = 0;
+        iris::Rect sidebar {};
+        void drawAdjustments(iris::Widgets& ui, iris::Rect image, int height, const ViewOptions& options);
         iris::Rect tabs[3] {};
         iris::Rect filters[5] {};
         iris::Rect graphButton {}, alphaButton {}, checkerButton {}, associationButton {}, fitButton {}, actualButton {};
@@ -55,6 +61,10 @@ namespace ifap
         void switchTo(Mode next);
         Mode backTarget() const { return clean ? returnMode : previous; }
         void point(int px, int py);
+        iris::Rect histogram(iris::Rect image) const;
+        bool adjust(ViewOptions& options, MouseButton button, int count);
+        bool drag(ViewOptions& options);
+        bool overAdjustments() const;
         void toggle();
         iris::Rect viewport(int width, int height, float dpi) const;
         bool trashTagged(TextureCache& cache);

@@ -31,6 +31,9 @@ namespace ifap
             int flags;
             float checkerSize;
             float opacity;
+            float gain;
+            float sharpen;
+            float ceiling;
         };
 
         struct SolidPushConstants
@@ -40,7 +43,7 @@ namespace ifap
         };
 
         static_assert(offsetof(ProcessingPushConstants, texScale) == 16);
-        static_assert(sizeof(ProcessingPushConstants) == 40);
+        static_assert(sizeof(ProcessingPushConstants) == 52);
 
         constexpr VkFormat kProcessingFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 
@@ -233,6 +236,20 @@ namespace ifap
         VkDeviceSize m_uploadBytesPerBatch = 8 * 1024 * 1024;
         VkShaderModule m_processingVertexShader = VK_NULL_HANDLE;
         VkShaderModule m_imageFragmentShader = VK_NULL_HANDLE;
+        VkShaderModule m_histogramCompute = VK_NULL_HANDLE;
+        VkShaderModule m_histogramFragment = VK_NULL_HANDLE;
+        VkPipeline m_histogramBuild = VK_NULL_HANDLE;
+        VkPipeline m_histogramDraw = VK_NULL_HANDLE;
+        BufferAllocation m_bins;
+        struct HistogramKey
+        {
+            TextureHandle texture;
+            u64 upload;
+            int flags;
+            float gain;
+            bool operator==(const HistogramKey&) const = default;
+        };
+        HistogramKey m_histogramKey {};
         VkShaderModule m_thumbnailFragmentShader = VK_NULL_HANDLE;
         VkDescriptorSetLayout m_contentDescriptorSetLayout = VK_NULL_HANDLE;
         VkPipelineLayout m_processingPipelineLayout = VK_NULL_HANDLE;
@@ -359,6 +376,7 @@ namespace ifap
         size_t submitUploadRegions(GpuTexture& texture, const TextureRegionUpload* regions, size_t count);
         void clearTexture(GpuTexture& texture);
         VkSampler selectSampler(TextureFilter filter) const;
+        void recordHistogram(VkCommandBuffer cmd, VkDescriptorSet set, int width, int height);
         bool recordDraw(const ImageDrawRequest& request, GpuTexture* atlas = nullptr);
         void recordSolidRect(int x, int y, int width, int height, float r, float g, float b, float a);
         void ensureProcessingRendering();
@@ -500,6 +518,9 @@ namespace ifap
                 vkDestroyPipelineLayout(m_device, m_solidPipelineLayout, nullptr);
             }
 
+            m_allocator->destroyBuffer(m_bins);
+            vkDestroyShaderModule(m_device, m_histogramCompute, nullptr);
+            vkDestroyShaderModule(m_device, m_histogramFragment, nullptr);
             m_allocator->destroyBuffer(m_vertexBuffer);
             m_vertexBuffer = {};
 
@@ -1243,6 +1264,8 @@ namespace ifap
 
     void VKRenderer::Impl::freeTextureResources(GpuTexture& texture, TextureHandle handle)
     {
+        if (m_histogramKey.texture == handle)
+            m_histogramKey = {};
         if (texture.view)
         {
             vkDestroyImageView(m_device, texture.view, nullptr);
@@ -1319,6 +1342,16 @@ namespace ifap
     {
         destroyPipelines();
 
+        VkComputePipelineCreateInfo build { VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO };
+        build.layout = m_processingPipelineLayout;
+        build.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        build.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        build.stage.module = m_histogramCompute;
+        build.stage.pName = "main";
+        if (vkCreateComputePipelines(m_device, VK_NULL_HANDLE, 1, &build, nullptr, &m_histogramBuild) != VK_SUCCESS)
+            MANGO_EXCEPTION("Cannot create histogram compute pipeline.");
+        m_histogramDraw = createGraphicsPipeline(m_device, kProcessingFormat, m_processingPipelineLayout,
+            m_processingVertexShader, m_histogramFragment, false);
         m_imagePipeline = createGraphicsPipeline(m_device, kProcessingFormat, m_processingPipelineLayout,
             m_processingVertexShader, m_imageFragmentShader, false);
         m_overviewPipeline = createGraphicsPipeline(m_device, kProcessingFormat, m_processingPipelineLayout,
@@ -1455,10 +1488,14 @@ namespace ifap
 
         Shader processingVertexShader = compile("image.vert", ShaderStage::Vertex);
         Shader image = compile("image.frag", ShaderStage::Fragment);
+        Shader compute = compile("histogram.comp", ShaderStage::Compute);
+        Shader graph = compile("histogram.frag", ShaderStage::Fragment);
         Shader thumbnail = compile("thumbnail.frag", ShaderStage::Fragment);
         Shader solidVertexShader = compile("solid.vert", ShaderStage::Vertex);
         Shader solidFragmentShader = compile("solid.frag", ShaderStage::Fragment);
 
+        m_histogramCompute = Compiler::createShaderModule(m_device, compute);
+        m_histogramFragment = Compiler::createShaderModule(m_device, graph);
         m_processingVertexShader = Compiler::createShaderModule(m_device, processingVertexShader);
         m_imageFragmentShader = Compiler::createShaderModule(m_device, image);
         m_thumbnailFragmentShader = Compiler::createShaderModule(m_device, thumbnail);
@@ -1487,26 +1524,25 @@ namespace ifap
 
     void VKRenderer::Impl::createDescriptorResources()
     {
-        VkDescriptorSetLayoutBinding contentBinding =
-        {
-            .binding = 0,
-            .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-            .descriptorCount = 1,
-            .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+        m_bins = m_allocator->createBuffer(257 * sizeof(u32),
+            VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemoryUsage::GpuOnly);
+        constexpr VkShaderStageFlags stages = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
+        VkDescriptorSetLayoutBinding bindings[] = {
+            {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, stages, nullptr},
+            {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stages, nullptr},
         };
-
         VkDescriptorSetLayoutCreateInfo contentLayoutInfo =
         {
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-            .bindingCount = 1,
-            .pBindings = &contentBinding,
+            .bindingCount = 2,
+            .pBindings = bindings,
         };
 
         vkCreateDescriptorSetLayout(m_device, &contentLayoutInfo, nullptr, &m_contentDescriptorSetLayout);
 
         VkPushConstantRange processingPushRange =
         {
-            .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+            .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | stages,
             .offset = 0,
             .size = sizeof(ProcessingPushConstants),
         };
@@ -1544,10 +1580,9 @@ namespace ifap
         // since descriptor sets are cheap.
         const u32 kMaxDescriptorSets = u32(texture_cache_size) * 8 + 32;
 
-        VkDescriptorPoolSize poolSize =
-        {
-            .type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-            .descriptorCount = kMaxDescriptorSets,
+        VkDescriptorPoolSize sizes[] = {
+            { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kMaxDescriptorSets },
+            { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kMaxDescriptorSets },
         };
 
         VkDescriptorPoolCreateInfo poolInfo =
@@ -1555,8 +1590,8 @@ namespace ifap
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
             .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
             .maxSets = kMaxDescriptorSets,
-            .poolSizeCount = 1,
-            .pPoolSizes = &poolSize,
+            .poolSizeCount = 2,
+            .pPoolSizes = sizes,
         };
 
         vkCreateDescriptorPool(m_device, &poolInfo, nullptr, &m_descriptorPool);
@@ -1591,6 +1626,8 @@ namespace ifap
             }
         };
 
+        destroy(m_histogramBuild);
+        destroy(m_histogramDraw);
         destroy(m_imagePipeline);
         destroy(m_overviewPipeline);
         destroy(m_pipelineThumbnail);
@@ -1796,6 +1833,34 @@ namespace ifap
         output->resolve(commandBuffer, swapchain(), imageIndex, &options);
     }
 
+    void VKRenderer::Impl::recordHistogram(VkCommandBuffer cmd, VkDescriptorSet set, int width, int height)
+    {
+        // Bins stay on the graphics queue. Retire the preceding graph read
+        // before clearing, then publish the compute writes to the graph draw.
+        auto sync = [&](VkPipelineStageFlags src, VkAccessFlags from, VkPipelineStageFlags dst, VkAccessFlags to)
+        {
+            VkBufferMemoryBarrier barrier { VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER };
+            barrier.srcAccessMask = from;
+            barrier.dstAccessMask = to;
+            barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.buffer = m_bins.buffer;
+            barrier.size = VK_WHOLE_SIZE;
+            vkCmdPipelineBarrier(cmd, src, dst, 0, 0, nullptr, 1, &barrier, 0, nullptr);
+        };
+        sync(VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+             VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+             VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        vkCmdFillBuffer(cmd, m_bins.buffer, 0, VK_WHOLE_SIZE, 0);
+        sync(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_histogramBuild);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_processingPipelineLayout,
+                                0, 1, &set, 0, nullptr);
+        vkCmdDispatch(cmd, (std::min(width, 1024) + 63) / 64, (std::min(height, 1024) + 31) / 32, 1);
+        sync(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+             VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+    }
+
     bool VKRenderer::Impl::recordDraw(const ImageDrawRequest& request, GpuTexture* atlas)
     {
         GpuTexture* texture = getTexture(request.texture);
@@ -1834,15 +1899,14 @@ namespace ifap
             .pImageInfo = &imageInfo,
         };
 
-        vkUpdateDescriptorSets(m_device, 1, &descriptorWrite, 0, nullptr);
-
-        if (!atlas)
-        {
-            beginProcessingRendering();
-            if (!m_processing_rendering_active)
-                return false;
-            m_content_drawn = true;
-        }
+        VkDescriptorBufferInfo bins {m_bins.buffer, 0, VK_WHOLE_SIZE};
+        VkWriteDescriptorSet writes[] = {descriptorWrite, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
+        writes[1].dstSet = descriptor;
+        writes[1].dstBinding = 1;
+        writes[1].descriptorCount = 1;
+        writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        writes[1].pBufferInfo = &bins;
+        vkUpdateDescriptorSets(m_device, 2, writes, 0, nullptr);
 
         // The in-flight frame's command buffer now references this texture's
         // image/view; stamp the value that frame will signal so tryDestroyTexture
@@ -1861,8 +1925,31 @@ namespace ifap
                      (request.premultiplied ? 4 : 0) | (request.hasAlpha ? 8 : 0);
         push.checkerSize = std::max(1.0f, std::round(12.0f * m_window.getContentScale()));
         push.opacity = request.opacity;
+        push.gain = std::exp2(request.adjustments.exposure);
+        push.sharpen = request.adjustments.sharpen;
+        push.ceiling = std::exp2(request.adjustments.headroom);
+        if (request.adjustments.clipping)
+            push.flags |= 16;
 
         VkCommandBuffer commandBuffer = frameCommandBuffer(imageIndex);
+
+        constexpr auto stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
+        const bool histogram = !atlas && request.histogram.width > 0 && request.histogram.height > 0;
+        if (!atlas)
+        {
+            HistogramKey key {request.texture, texture->last_upload_value, push.flags & 7, push.gain};
+            if (histogram && key != m_histogramKey)
+            {
+                beginCommandBufferRecording();
+                vkCmdPushConstants(commandBuffer, m_processingPipelineLayout, stages, 0, sizeof(push), &push);
+                recordHistogram(commandBuffer, descriptor, request.width, request.height);
+                m_histogramKey = key;
+            }
+            beginProcessingRendering();
+            if (!m_processing_rendering_active)
+                return false;
+            m_content_drawn = true;
+        }
 
         VkImageMemoryBarrier barrier { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
         if (atlas)
@@ -1901,11 +1988,20 @@ namespace ifap
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_processingPipelineLayout,
             0, 1, &descriptor, 0, nullptr);
         vkCmdPushConstants(commandBuffer, m_processingPipelineLayout,
-            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(ProcessingPushConstants), &push);
+            stages, 0, sizeof(push), &push);
 
         VkDeviceSize offset = 0;
         vkCmdBindVertexBuffers(commandBuffer, 0, 1, &m_vertexBuffer.buffer, &offset);
         vkCmdDraw(commandBuffer, 4, 1, 0, 0);
+        if (histogram)
+        {
+            push.transform[0] = push.transform[1] = 0;
+            push.transform[2] = push.transform[3] = 1;
+            vkCmdPushConstants(commandBuffer, m_processingPipelineLayout, stages, 0, sizeof(push), &push);
+            vkCmdSetViewport(commandBuffer, 0, 1, &request.histogram);
+            vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_histogramDraw);
+            vkCmdDraw(commandBuffer, 4, 1, 0, 0);
+        }
         if (atlas)
         {
             vkCmdEndRendering(commandBuffer);

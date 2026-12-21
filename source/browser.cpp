@@ -31,6 +31,7 @@ namespace ifap
     void Browser::show(Mode next)
     {
         preview = {};
+        dragging = -1;
         mode = next;
         clean = false;
         reveal = true;
@@ -56,7 +57,152 @@ namespace ifap
             return { 0, 0, width, height };
         const int left = std::min(int(std::round(208 * dpi)), width / 3);
         const int top = std::min(int(std::round(52 * dpi)), height / 3);
-        return { left, top, width - left, height - top };
+        int strip = int(std::round((width - left < 540 * dpi ? 202 : 116) * dpi));
+        if (height - top < strip + 80 * dpi)
+            strip = 0;
+        return { left, top, width - left, height - top - strip };
+    }
+
+    Rect Browser::histogram(Rect image) const
+    {
+        const int pad = int(std::round(14 * scale));
+        bool stacked = image.w < 540 * scale;
+        int left = stacked ? pad : std::min(int(480 * scale), image.w / 2);
+        return {image.x + left, image.y + image.h + int((stacked ? 132 : 29) * scale),
+                image.w - left - pad, int((stacked ? 60 : 76) * scale)};
+    }
+
+    namespace
+    {
+        struct Slider
+        {
+            float Adjustments::*field;
+            float low, high, step;
+        };
+        constexpr Slider controls[] = {
+            {&Adjustments::exposure, -10, 10, 0.1f},
+            {&Adjustments::sharpen, 0, 2, 0.05f},
+            {&Adjustments::headroom, 0, 7, 0.1f},
+        };
+    }
+
+    bool Browser::overAdjustments() const
+    {
+        if (clean || mode != Mode::View)
+            return false;
+        for (int i = 0; i < 3; ++i)
+            if (sliders[i].contains(x,y) || values[i].contains(x,y))
+                return true;
+        return clipButton.contains(x,y);
+    }
+
+    bool Browser::drag(ViewOptions& options)
+    {
+        if (dragging < 0 || options.mask)
+            return false;
+        const auto& s = controls[dragging];
+        auto r = sliders[dragging];
+        float t = std::clamp(float(x - r.x) / std::max(1, r.w), 0.0f, 1.0f);
+        options.adjustments.*s.field = std::round((s.low + t * (s.high - s.low)) / s.step) * s.step;
+        return true;
+    }
+
+    bool Browser::adjust(ViewOptions& options, MouseButton button, int count)
+    {
+        if (visible() && mode == Mode::View && button == MOUSEBUTTON_WHEEL && sidebar.contains(x, y))
+        {
+            sidebarOffset = std::clamp(sidebarOffset - int(std::round(count * scale * 0.4f)), 0, sidebarLimit);
+            return true;
+        }
+        if (button == MOUSEBUTTON_LEFT && count == 0 && dragging >= 0)
+        {
+            dragging = -1;
+            return true;
+        }
+        if (!overAdjustments() || options.mask)
+            return false;
+        auto& a = options.adjustments;
+        if (button == MOUSEBUTTON_LEFT && count == 1 && clipButton.contains(x,y))
+            a.clipping = !a.clipping;
+        for (int i = 0; i < 3; ++i)
+        {
+            if (!sliders[i].contains(x,y) && !values[i].contains(x,y))
+                continue;
+            const auto& s = controls[i];
+            float& value = a.*s.field;
+            if (button == MOUSEBUTTON_WHEEL)
+                value = std::clamp(value + count / 120.0f * s.step, s.low, s.high);
+            if (button == MOUSEBUTTON_LEFT && count > 0)
+            {
+                if (values[i].contains(x,y) || count == 2)
+                    value = Adjustments{}.*s.field;
+                else
+                {
+                    dragging = i;
+                    drag(options);
+                }
+            }
+        }
+        return count != 0;
+    }
+
+    void Browser::drawAdjustments(iris::Widgets& ui, Rect image, int height, const ViewOptions& options)
+    {
+        auto px = [&](int n) { return ui.px(n); };
+        const auto& c = ui.colors;
+        const auto& a = options.adjustments;
+        auto& canvas = ui.canvas;
+        int top = image.y + image.h;
+        if (top == height)
+        {
+            for (auto& r : sliders) r = {};
+            for (auto& r : values) r = {};
+            clipButton = {};
+            return;
+        }
+
+        // The histogram is rendered into the scene. Frame it without covering it.
+        Rect h = histogram(image);
+        int right = image.x + image.w;
+        canvas.draw({image.x, top, image.w, h.y - top}, c.panel);
+        canvas.draw({image.x, h.y, h.x - image.x, h.h}, c.panel);
+        canvas.draw({h.x + h.w, h.y, right - h.x - h.w, h.h}, c.panel);
+        canvas.draw({image.x, h.y + h.h, image.w, height - h.y - h.h}, c.panel);
+        ui.caption({h.x, h.y - px(25), h.w, px(24)},
+            options.mask ? "ALPHA     0 – 1" : "LUMINANCE     −12 … +8 EV", c.muted, 11);
+        if (!options.mask && h.w > px(275))
+            ui.label(h.x + h.w - px(73), h.y - px(13), "0 EV   White", c.yellow, 11);
+
+        const int left = image.x + px(12);
+        const int end = (image.w < 540 * scale ? right : h.x) - px(14);
+        for (int i = 0; i < 3; ++i)
+        {
+            int y = top + px(10 + 34 * i);
+            Rect label {left, y, px(78), px(26)};
+            if (i == 2)
+            {
+                clipButton = label;
+                ui.button(label, "Clipping", a.clipping && !options.mask, !options.mask, 12);
+            }
+            else
+                ui.caption(label, i == 0 ? "Exposure" : "Sharpen", options.mask ? c.muted : c.white, 12);
+            const auto& s = controls[i];
+            float value = a.*s.field;
+            Rect v {end - px(73), y, px(73), label.h};
+            Rect r {left + px(88), y, std::max(1, v.x - left - px(98)), label.h};
+            values[i] = v;
+            sliders[i] = r;
+            auto accent = options.mask ? c.quiet : i == 0 ? c.yellow : c.lavender;
+            int center = y + r.h / 2;
+            int handle = r.x + int(r.w * ((value - s.low) / (s.high - s.low)));
+            int zero = r.x + (i == 0 ? r.w / 2 : 0);
+            canvas.draw({r.x, center - px(2), r.w, px(4)}, ui.hot(r) ? c.hover : c.idle);
+            if (handle != zero)
+                canvas.draw({std::min(handle, zero), center - px(2), std::abs(handle - zero), px(4)}, accent);
+            canvas.draw({handle - px(3), center - px(8), px(6), px(16)}, accent);
+            auto text = i == 1 ? fmt::format("{:.0f}%", value * 100) : fmt::format("{:+.1f} EV", value);
+            ui.button(v, text, false, !options.mask, 12);
+        }
     }
 
     size_t Browser::visibleEnd() const
@@ -246,14 +392,19 @@ namespace ifap
         const int left = px(14);
         auto line = [&](std::string_view text, iris::Color color, int points)
         {
-            if (y + px(19) <= height - px(34))
+            if (y >= px(52) && y + px(19) <= height - px(34))
                 ui.caption({left, y, width - 2 * left, px(19)}, text, color, points);
             y += px(19);
         };
         auto field = [&](std::string_view label, std::string_view value)
         {
-            if (value.empty() || y + px(19) > height - px(34))
+            if (value.empty())
                 return;
+            if (y < px(52) || y + px(19) > height - px(34))
+            {
+                y += px(19);
+                return;
+            }
             ui.caption({left, y, px(67), px(19)}, label, c.muted, 12);
             ui.caption({px(82), y, width - px(88), px(19)}, value, c.white, 12);
             y += px(19);
@@ -302,14 +453,32 @@ namespace ifap
         {
             canvas.preview({ 0, 0, width, height }, extent);
             const Rect image = viewport(width, height, scale);
+            drawAdjustments(ui, image, height, options);
             canvas.draw({ 0, 0, image.x, height }, c.panel);
-            ui.caption({px(14), px(56), image.x - px(24), px(22)}, "FILTER", c.muted, 11);
-            int top = px(82);
             const int row = std::clamp((height - px(494)) / 6, px(30), px(40));
+            sidebar = {0, px(52), image.x, std::max(0, height - px(52))};
+            // Reserve room for all 14 file and color rows, including optional fields.
+            int content = px(82) + 6 * row + px(32) + 2 * px(29) + pad + 14 * px(19) + px(6) + px(36);
+            sidebarLimit = std::max(0, content - height);
+            sidebarOffset = std::min(sidebarOffset, sidebarLimit);
+            if (sidebarOffset <= px(4))
+                ui.caption({px(14), px(56) - sidebarOffset, image.x - px(24), px(22)}, "FILTER", c.muted, 11);
+            int top = px(82) - sidebarOffset;
+            auto visibleButton = [&](Rect r) {
+                return r.y >= sidebar.y && r.y + r.h <= height - px(34);
+            };
+            auto button = [&](Rect& r, const char* text, bool active, bool enabled = true, int points = 12) {
+                if (visibleButton(r))
+                    ui.button(r, text, active, enabled, points);
+                else
+                    r = {};
+            };
             const int width = image.x - px(20);
             const int half = (width - pad) / 2;
             auto iconButton = [&](Rect r, int icon, const char* label, bool active)
             {
+                if (!visibleButton(r))
+                    return Rect {};
                 canvas.draw(r, active ? c.yellow : ui.hot(r) ? c.hover : c.idle, std::max(1, px(1)));
                 const int inset = px(2);
                 const int size = r.h - 2 * inset;
@@ -325,22 +494,28 @@ namespace ifap
             alphaButton = iconButton({px(10), top, half, px(29)},
                                      options.mask ? 6 : 7, options.mask ? "Alpha" : "Color", false);
             checkerButton = {px(10) + half + pad, top, half, px(29)};
-            ui.button(checkerButton, "Checker", options.checker && !options.mask, !options.mask, 12);
+            button(checkerButton, "Checker", options.checker && !options.mask, !options.mask, 12);
             top += px(32);
             associationButton = {px(10), top, width, px(26)};
             bool premul = current && current->header_ready.load() && current->premultiplied;
             const char* label = options.alpha == AlphaMode::Auto ? (premul ? "Auto (premultiplied)" : "Auto (straight)") :
                                 options.alpha == AlphaMode::Straight ? "Straight" : "Premultiplied";
-            ui.button(associationButton, label, false, options.checker && !options.mask, 12);
+            button(associationButton, label, false, options.checker && !options.mask, 12);
             top += px(29);
             fitButton = {px(10), top, half, px(26)};
             actualButton = {px(10) + half + pad, top, half, px(26)};
-            ui.button(fitButton, "Fit", false, true, 12);
-            ui.button(actualButton, "1:1", options.actualSize, true, 12);
+            button(fitButton, "Fit", false, true, 12);
+            button(actualButton, "1:1", options.actualSize, true, 12);
             top += px(29);
             graphButton = iconButton({px(10), top, width, row - px(3)}, 5, "Usage graph", graphEnabled);
             if (selected < count)
                 fileInfo(ui, image.x, height, top + row + pad, files[selected], current);
+            if (sidebarLimit && sidebar.h)
+            {
+                int thumb = std::max(1, sidebar.h * sidebar.h / (sidebar.h + sidebarLimit));
+                int pos = sidebar.y + (sidebar.h - thumb) * sidebarOffset / sidebarLimit;
+                canvas.draw({image.x - px(5), pos, px(3), thumb}, c.muted);
+            }
             if (height > px(410))
                 ui.caption({px(14), height - px(32), image.x - px(20), px(28)}, "Enter   Hide UI", c.muted, 12);
         }

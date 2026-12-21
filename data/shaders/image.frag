@@ -12,6 +12,9 @@ layout(push_constant) uniform Push
     layout(offset = 28) int flags;
     layout(offset = 32) float checkerSize;
     layout(offset = 36) float opacity;
+    layout(offset = 40) float gain;
+    layout(offset = 44) float sharpen;
+    layout(offset = 48) float ceiling;
 } pc;
 
 vec4 cubic(float v)
@@ -109,16 +112,55 @@ vec4 reconstruct(bool associate)
     return result / (total.x * total.y);
 }
 
+// Sample the cross around the reconstructed pixel. Weight each neighbor
+// by coverage so that hidden RGB cannot introduce halos on cutout edges.
+vec3 neighbor(vec2 uv, vec3 center, bool associate, bool premul)
+{
+    vec4 n = textureLod(uTexture, uv, 0);
+    if (associate)
+        return (n.rgb - center) * n.a;
+    return n.rgb - center * (premul ? n.a : 1.0);
+}
+
 void main()
 {
     bool mask = (pc.flags & 1) != 0;
     bool checker = (pc.flags & 2) != 0;
     bool premul = (pc.flags & 4) != 0;
-    vec4 c = reconstruct(checker && !mask && !premul && (pc.flags & 8) != 0);
+    bool associate = checker && !mask && !premul && (pc.flags & 8) != 0;
+    vec4 c = reconstruct(associate);
+    vec2 stepUV = max(pc.uTexScale, fwidth(texcoord));
     float alpha = clamp(c.a, 0.0, 1.0);
     if (mask)
         c.rgb = vec3(alpha);
-    else if (checker)
+    else
+    {
+        bool covered = checker && (associate || premul);
+        float coverage = covered ? alpha : 1.0;
+        vec3 rgb = c.rgb / max(coverage, 1e-6);
+        if (pc.sharpen > 0.0)
+        {
+            vec2 dx = vec2(stepUV.x, 0.0), dy = vec2(0.0, stepUV.y);
+            vec3 delta = neighbor(texcoord - dx, rgb, associate, covered && premul)
+                       + neighbor(texcoord + dx, rgb, associate, covered && premul)
+                       + neighbor(texcoord - dy, rgb, associate, covered && premul)
+                       + neighbor(texcoord + dy, rgb, associate, covered && premul);
+            rgb -= delta * (0.25 * pc.sharpen);
+        }
+        rgb *= pc.gain;
+        if ((pc.flags & 16) != 0 && alpha > 0.0)
+        {
+            bool high = any(greaterThan(rgb, vec3(pc.ceiling)));
+            bool low = any(lessThan(rgb, vec3(0)));
+            if (high || low)
+            {
+                float stripe = fract((gl_FragCoord.x + gl_FragCoord.y) / pc.checkerSize);
+                rgb = (high ? vec3(1,0.02,0.04) : vec3(0.02,0.27,1)) * (stripe < 0.5 ? 1.0 : 0.25);
+            }
+        }
+        c.rgb = rgb * coverage;
+    }
+    if (checker && !mask)
     {
         ivec2 tile = ivec2(gl_FragCoord.xy / pc.checkerSize);
         float bg = ((tile.x ^ tile.y) & 1) == 0 ? 0.12 : 0.32;
