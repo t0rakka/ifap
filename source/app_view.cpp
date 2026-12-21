@@ -53,8 +53,8 @@ namespace ifap
 
     void AppView::startup(std::string_view initial_path, bool debug)
     {
-        m_left_time = 0;
-        m_right_time = 0;
+        m_leftRepeatAt = 0;
+        m_rightRepeatAt = 0;
         setUsageGraph(debug);
 
         requestRedraw();
@@ -667,7 +667,7 @@ namespace ifap
                     if (code != KEYCODE_HOME && code != KEYCODE_END)
                     {
                         m_listKey = code;
-                        m_listRepeatAt = mango::Time::ms() + repeat_treshold;
+                        m_listRepeatAt = mango::Time::ms() + repeat_hold_ms;
                     }
                     stepList(code);
                     requestRedraw();
@@ -723,14 +723,14 @@ namespace ifap
 
             case KEYCODE_Q:
             case KEYCODE_LEFT:
-                m_left_time = mango::Time::ms();
+                m_leftRepeatAt = mango::Time::ms() + repeat_hold_ms;
                 nextImage(-1);
                 requestRedraw();
                 break;
 
             case KEYCODE_W:
             case KEYCODE_RIGHT:
-                m_right_time = mango::Time::ms();
+                m_rightRepeatAt = mango::Time::ms() + repeat_hold_ms;
                 nextImage(1);
                 requestRedraw();
                 break;
@@ -1015,18 +1015,24 @@ namespace ifap
             m_window.setTitle("iFap Image Viewer");
         }
 
-        u64 current_time = mango::Time::ms();
+        const u64 current_time = mango::Time::ms();
+        // Keep the cadence across frame boundaries, dropping missed repeats after a stall.
+        auto repeatDue = [current_time](u64& deadline, u64 interval) {
+            if (current_time < deadline)
+                return false;
+            deadline += interval;
+            if (deadline <= current_time)
+                deadline = current_time + interval;
+            return true;
+        };
         if (m_browser.mode == Mode::List && m_listKey != KEYCODE_NONE)
         {
             if (!m_window.isKeyPressed(m_listKey))
                 m_listKey = KEYCODE_NONE;
             else
             {
-                if (current_time >= m_listRepeatAt)
-                {
+                if (repeatDue(m_listRepeatAt, list_repeat_ms))
                     stepList(m_listKey);
-                    m_listRepeatAt = current_time + repeat_delay;
-                }
                 m_window.requestFrameIn(double(m_listRepeatAt - current_time) / 1000.0);
             }
         }
@@ -1035,23 +1041,10 @@ namespace ifap
         const bool nav_left = viewing && (m_window.isKeyPressed(KEYCODE_LEFT) || m_window.isKeyPressed(KEYCODE_Q));
         const bool nav_right = viewing && (m_window.isKeyPressed(KEYCODE_RIGHT) || m_window.isKeyPressed(KEYCODE_W));
 
-        if (nav_left)
-        {
-            if (current_time - m_left_time > repeat_treshold)
-            {
-                m_left_time = current_time - (repeat_treshold - repeat_delay);
-                nextImage(-1, true);
-            }
-        }
-
-        if (nav_right)
-        {
-            if (current_time - m_right_time > repeat_treshold)
-            {
-                m_right_time = current_time - (repeat_treshold - repeat_delay);
-                nextImage(1, true);
-            }
-        }
+        if (nav_left && repeatDue(m_leftRepeatAt, view_repeat_ms))
+            nextImage(-1, true);
+        if (nav_right && repeatDue(m_rightRepeatAt, view_repeat_ms))
+            nextImage(1, true);
 
         const bool nav_held = nav_left || nav_right;
         if (!nav_held)

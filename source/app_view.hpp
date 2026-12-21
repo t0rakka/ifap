@@ -91,8 +91,8 @@ namespace ifap
         float32x2 m_translate;
         float m_scale;
 
-        u64 m_left_time = 0;
-        u64 m_right_time = 0;
+        u64 m_leftRepeatAt = 0;
+        u64 m_rightRepeatAt = 0;
 
         bool m_nav_pending = false;
         size_t m_pending_nav_index = 0;

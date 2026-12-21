@@ -41,10 +41,11 @@ namespace ifap
     // scrolled past) from holding the single worker thread until the whole file is read.
     static constexpr size_t texture_read_block_size = 8 * 1024 * 1024;
 
-    static constexpr u64 repeat_treshold = 420;
-    static constexpr u64 repeat_delay = 3;
+    static constexpr u64 repeat_hold_ms = 420;
+    static constexpr u64 view_repeat_ms = 11; // ~90 images/s
+    static constexpr u64 list_repeat_ms = 33; // ~30 rows/s
 
-    // While arrow keys auto-repeat (~3 ms), only commit a new visible index this often
+    // While arrow keys auto-repeat, only commit a new visible index this often
     // so the priority decode can surface pixels instead of staying on gray placeholders.
     static constexpr u64 nav_latch_interval_ms = 10;
 
