@@ -70,8 +70,12 @@ namespace ifap
         const int pad = int(std::round(14 * scale));
         bool stacked = image.w < 540 * scale;
         int left = stacked ? pad : std::min(int(480 * scale), image.w / 2);
+        int width = image.w - left - pad;
+        // Fullscreen stretches the strip with the window. Keep a readable plot.
+        const int maxWidth = int(std::round((stacked ? 512 : 560) * scale));
+        width = std::clamp(width, 1, maxWidth);
         return {image.x + left, image.y + image.h + int((stacked ? 132 : 29) * scale),
-                image.w - left - pad, int((stacked ? 60 : 76) * scale)};
+                width, int((stacked ? 60 : 76) * scale)};
     }
 
     namespace

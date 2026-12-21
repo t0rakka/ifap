@@ -129,8 +129,8 @@ They leave files, thumbnails, List previews and the alpha mask unchanged.
   and display mapping. Overlapping channels add together, so equal RGB looks white.
   SDR uses 256 sRGB levels (0–255). Values above white collect at 255.
   HDR uses 1024 bins from −12 to +8 EV, with reference white in the accent color
-  and the enabled clipping threshold in red. The graph interpolates between bins
-  and uses a shared logarithmic height scale.
+  and the enabled clipping threshold in red. Each screen column samples the
+  source bins and the graph draws that curve on a shared logarithmic height scale.
   The GPU samples the whole decoded texture up to a 1024 × 1024 grid, so tiny
   highlights can be missed. Alpha mode shows a linear 0–1 coverage axis.
 
