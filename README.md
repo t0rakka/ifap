@@ -35,6 +35,9 @@ image-only display and the previous workspace, independently of fullscreen.
   Tagging and trash shortcuts are disabled here and in image-only display.
 - **Grid** selects the tile under the pointer, including while scrolling.
   The last selection stays active when the pointer leaves the tiles.
+  Use the − and + buttons, Ctrl + wheel, or 1 / 2 / 3 for Small, Medium
+  (default) and Large. Grid remembers the size for the session and draws
+  the same cached thumbnails at each size.
   Press Space to toggle its tag. Click the tile or press V to open it in View.
 - **List** previews the file selected by keyboard or by clicking a filename.
   Click the preview to open it in View. Hold an arrow key or Page Up/Down to repeat.
@@ -66,6 +69,7 @@ On compact Mac keyboards use Ctrl+Fn+Delete for forward Delete.
 | Space | List toggles and advances. Grid toggles the selected tile. |
 | Ctrl + Delete | Move tagged local files to trash in Grid or List |
 | Enter | Toggle between the current workspace and image only |
+| Grid: keypad − / + or Ctrl + wheel | Decrease / increase thumbnail size |
 | Click a grid tile or list preview | Open in View |
 | Click a list row | Select and preview the file |
 | Backspace (Mac Delete) | Return to the previous mode, marked with ←. In image-only mode, restore the hidden UI. |

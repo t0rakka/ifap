@@ -18,6 +18,11 @@ namespace ifap
         size_t count = 0;
         int wheel = 0;
         bool reveal = true;
+        int gridSize = 1;
+        int sizeWheel = 0;
+        int anchorY = -1;
+        iris::Rect smaller {}, larger {};
+        void setGridSize(int size);
         double gridRow = 0;
         double targetRow = 0;
         u64 lastUpdate = 0;
@@ -69,6 +74,8 @@ namespace ifap
         iris::Rect viewport(int width, int height, float dpi) const;
         bool trashTagged(TextureCache& cache);
         void scroll(int delta);
+        bool gridSizeKey(Keycode key);
+        bool gridSizeMouse(MouseButton button, int count, bool control);
         void step(Keycode key);
         void toggleTag();
         bool overPreview() const { return mode == Mode::List && preview.contains(x, y); }

@@ -478,7 +478,8 @@ namespace ifap
     {
         interruptIdle();
         m_browser.point(x, y);
-        if (m_browser.adjust(m_options, button, count))
+        if (m_browser.gridSizeMouse(button, count, button == MOUSEBUTTON_WHEEL && m_window.isKeyPressed(KEYCODE_CONTROL)) ||
+            m_browser.adjust(m_options, button, count))
         {
             requestRedraw();
             return;
@@ -638,6 +639,11 @@ namespace ifap
     void AppView::onKeyPress(Keycode code, u32 mask)
     {
         interruptIdle();
+        if (m_browser.gridSizeKey(code))
+        {
+            requestRedraw();
+            return;
+        }
         if (m_browser.mode != Mode::View && code == KEYCODE_DELETE && (mask & KEYMASK_CONTROL))
         {
             if (m_deleteDown)

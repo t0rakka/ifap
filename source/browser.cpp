@@ -13,7 +13,8 @@ namespace ifap
         tags.clear();
         notice.clear();
         gridRow = targetRow = 0;
-        shift = wheel = 0;
+        anchorY = -1;
+        shift = wheel = sizeWheel = 0;
         lastUpdate = 0;
         count = firstRow = 0;
         selected = index;
@@ -35,7 +36,8 @@ namespace ifap
         mode = next;
         clean = false;
         reveal = true;
-        shift = wheel = 0;
+        anchorY = -1;
+        shift = wheel = sizeWheel = 0;
         lastUpdate = 0;
     }
 
@@ -218,9 +220,10 @@ namespace ifap
 
     void Browser::point(int px, int py)
     {
+        const bool moved = px != x || py != y;
         x = px;
         y = py;
-        if (mode == Mode::Grid)
+        if (mode == Mode::Grid && moved)
             selectUnderPointer();
     }
 
@@ -229,6 +232,66 @@ namespace ifap
         const size_t index = hit();
         if (index < count)
             selected = index;
+    }
+
+    void Browser::setGridSize(int size)
+    {
+        size = std::clamp(size, 0, 2);
+        if (size == gridSize)
+            return;
+        // Reflow only the destination cells. Preserve the active file and
+        // its vertical position while the column count changes.
+        if (anchorY < 0 && selected < count && !reveal && cellHeight > 0)
+        {
+            int center = cell(selected).y + cellHeight / 2;
+            anchorY = std::clamp(area.contains(x, y) ? y : center, area.y, area.y + area.h);
+        }
+        gridSize = size;
+    }
+
+    bool Browser::gridSizeKey(Keycode key)
+    {
+        if (mode != Mode::Grid)
+            return false;
+        switch (key)
+        {
+            case KEYCODE_1: setGridSize(0); break;
+            case KEYCODE_2: setGridSize(1); break;
+            case KEYCODE_3: setGridSize(2); break;
+            case KEYCODE_SUBTRACT: setGridSize(gridSize - 1); break;
+            case KEYCODE_ADDITION: setGridSize(gridSize + 1); break;
+            default: return false;
+        }
+        return true;
+    }
+
+    bool Browser::gridSizeMouse(MouseButton button, int count, bool control)
+    {
+        if (mode != Mode::Grid)
+            return false;
+        if (button == MOUSEBUTTON_WHEEL && control)
+        {
+            // Accumulate small trackpad deltas, one size per wheel detent.
+            if ((count < 0) != (sizeWheel < 0))
+                sizeWheel = 0;
+            sizeWheel += count;
+            if (std::abs(sizeWheel) >= 60)
+            {
+                setGridSize(gridSize + (sizeWheel > 0 ? 1 : -1));
+                sizeWheel = 0;
+            }
+            return true;
+        }
+        sizeWheel = 0;
+        if (button != MOUSEBUTTON_LEFT || count <= 0)
+            return false;
+        if (smaller.contains(x, y) || larger.contains(x, y))
+        {
+            setGridSize(gridSize + (larger.contains(x, y) ? 1 : -1));
+            return true;
+        }
+        selectUnderPointer();
+        return false;
     }
 
     void Browser::scroll(int delta)
@@ -340,12 +403,24 @@ namespace ifap
         const int oldColumns = columns;
         const int oldRows = rows;
         const bool grid = mode == Mode::Grid;
-        columns = grid ? std::clamp(w / px(196), 1, 16) : 1;
-        rows = std::clamp(h / px(grid ? 174 : 32), 1, grid ? 256 / columns - 1 : 256);
+        // Scale the tile targets, then fit whole cells within the atlas budget.
+        constexpr double factors[] = {2.0 / 3.0, 1.0, 1.5};
+        auto tile = [&](int units) { return std::max(1, int(std::round(units * dpi * factors[gridSize]))); };
+        columns = grid ? std::clamp(w / tile(196), 1, 16) : 1;
+        int rowHeight = grid ? tile(174) : std::max(1, px(32));
+        rows = std::clamp(h / rowHeight, 1, grid ? 256 / columns - 1 : 256);
         cellWidth = grid ? w / columns : std::min(px(420), w * 2 / 5);
         cellHeight = h / rows;
         area = { px(14), px(64), cellWidth * columns, cellHeight * rows };
-        if (reveal || oldColumns != columns || oldRows != rows)
+        if (grid && anchorY >= 0)
+        {
+            int offset = std::clamp(anchorY - area.y - cellHeight / 2, 0, area.h - cellHeight);
+            double anchored = double(selected / columns) - double(offset) / cellHeight;
+            gridRow = targetRow = std::clamp(anchored, 0.0, double(lastRow()));
+            anchorY = -1;
+            reveal = false;
+        }
+        else if (reveal || oldColumns != columns || oldRows != rows)
         {
             const size_t row = selected / columns;
             if (row <= firstRow)
@@ -364,14 +439,17 @@ namespace ifap
         const double dt = lastUpdate ? std::min(0.032, (now - lastUpdate) * 1e-6) : 0.016;
         lastUpdate = now;
         targetRow = std::min(targetRow, double(lastRow()));
+        const bool scrolling = gridRow != targetRow;
         gridRow += (targetRow - gridRow) * (1.0 - std::exp(-dt / 0.055));
         if (std::abs(targetRow - gridRow) * cellHeight < 0.5)
             gridRow = targetRow;
         const auto offset = size_t(std::llround(gridRow * cellHeight));
         firstRow = offset / cellHeight;
         shift = int(offset % cellHeight);
-        // Inertial scrolling moves tiles under a stationary pointer.
-        selectUnderPointer();
+        // A reflow can move the selected file to a different column. Keep
+        // it active until the pointer moves, clicks or scrolls again.
+        if (scrolling)
+            selectUnderPointer();
         const bool loading = thumbnails.update(renderer, cache, firstRow * columns, visibleEnd());
         return loading || gridRow != targetRow;
     }
@@ -552,7 +630,21 @@ namespace ifap
             summary += "     ·     " + notice;
         else if (!tags.empty() && mode != Mode::View)
             summary += "     ·     Ctrl + Delete   Move tagged files to trash";
-        ui.caption({px(362), 0, width - px(374), px(52)}, summary,
+        smaller = larger = {};
+        int summaryEnd = width - px(12);
+        if (mode == Mode::Grid && width >= px(422))
+        {
+            const char* sizes[] = { "Small", "Medium", "Large" };
+            int gap = width >= px(504) ? px(76) : px(4);
+            larger = {width - px(44), px(11), px(32), px(30)};
+            smaller = {larger.x - gap - px(32), larger.y, larger.w, larger.h};
+            ui.button(smaller, "−", false, gridSize > 0, 17);
+            ui.button(larger, "+", false, gridSize < 2, 17);
+            if (gap > px(4))
+                ui.label(larger.x - gap / 2, px(26), sizes[gridSize], c.white, 13, true);
+            summaryEnd = smaller.x - px(8);
+        }
+        ui.caption({px(362), 0, summaryEnd - px(362), px(52)}, summary,
                    tags.empty() && notice.empty() ? c.muted : c.yellow);
     }
 
@@ -566,7 +658,8 @@ namespace ifap
         if (!count)
             ui.label(width / 2, height / 2, "Drop an image, folder or archive", c.muted, 16, true);
 
-        const int pad = px(5);
+        const bool small = grid && gridSize == 0;
+        const int pad = px(small ? 3 : grid && gridSize == 2 ? 8 : 5);
         const size_t end = visibleEnd();
         for (size_t i = firstRow * columns; i < end; ++i)
         {
@@ -583,7 +676,7 @@ namespace ifap
             auto name = files[i];
             if (grid)
             {
-                Rect photo { r.x + pad, r.y + pad, r.w - 2 * pad, r.h - px(36) };
+                Rect photo { r.x + pad, r.y + pad, r.w - 2 * pad, r.h - px(small ? 23 : 36) };
                 canvas.draw(photo, c.ink);
                 auto region = thumbnails.find(i);
                 if (region && region->w)
@@ -591,9 +684,11 @@ namespace ifap
                 else if (photo.y + photo.h / 2 >= area.y && photo.y + photo.h / 2 < area.y + area.h)
                     ui.label(photo.x + photo.w / 2, photo.y + photo.h / 2,
                              region ? "No preview" : "…", c.muted, 12, true);
-                if (r.y + r.h >= area.y + px(28) && r.y + r.h <= area.y + area.h)
-                    ui.caption({ r.x + px(9), r.y + r.h - px(30), r.w - px(18), px(30) },
-                           filesystem::removePath(name), ink);
+                int labelHeight = px(small ? 20 : 30);
+                int inset = px(small ? 4 : 9);
+                if (r.y + r.h >= area.y + labelHeight && r.y + r.h <= area.y + area.h)
+                    ui.caption({ r.x + inset, r.y + r.h - labelHeight, r.w - 2 * inset, labelHeight },
+                               filesystem::removePath(name), ink, small ? 11 : 13);
             }
             else
             {
@@ -626,7 +721,7 @@ namespace ifap
         }
         canvas.draw({0, height - px(32), width, px(32)}, c.panel);
         ui.caption({px(16), height - px(32), width - px(32), px(32)},
-                   grid ? "Point   Select     ·     Click   View     ·     Space   Toggle tag     ·     Enter   Image only     ·     V   View     ·     L   List"
+                   grid ? "1 2 3   Size     ·     Ctrl + wheel   Resize     ·     Click   View     ·     Space   Toggle tag     ·     Enter   Image only     ·     V   View     ·     L   List"
                         : "↑ ↓ or click   Select     ·     Click preview   View     ·     Space   Tag and advance     ·     Enter   Image only     ·     G   Grid",
                    c.muted, 12);
     }
