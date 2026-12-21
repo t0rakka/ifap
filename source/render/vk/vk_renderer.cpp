@@ -1511,7 +1511,7 @@ namespace ifap
 
     void VKRenderer::Impl::createDescriptorResources()
     {
-        m_bins = m_allocator->createBuffer(257 * sizeof(u32),
+        m_bins = m_allocator->createBuffer((3 * 1024 + 1) * sizeof(u32),
             VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemoryUsage::GpuOnly);
         constexpr VkShaderStageFlags stages = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
         VkDescriptorSetLayoutBinding bindings[] = {
@@ -1909,6 +1909,8 @@ namespace ifap
         push.ceiling = std::exp2(request.adjustments.headroom);
         if (request.adjustments.clipping)
             push.flags |= 16;
+        if (request.needs_tonemap)
+            push.flags |= 32; // HDR source, independent of the display
 
         VkCommandBuffer commandBuffer = frameCommandBuffer(imageIndex);
 
@@ -1916,7 +1918,7 @@ namespace ifap
         const bool histogram = !atlas && request.histogram.width > 0 && request.histogram.height > 0;
         if (!atlas)
         {
-            HistogramKey key {request.texture, texture->last_upload_value, push.flags & 7, push.gain};
+            HistogramKey key {request.texture, texture->last_upload_value, push.flags & (7 | 32), push.gain};
             if (histogram && key != m_histogramKey)
             {
                 beginCommandBufferRecording();

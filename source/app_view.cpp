@@ -633,6 +633,7 @@ namespace ifap
         }
         if (code == KEYCODE_SPACE) m_spaceDown = false;
         if (code == KEYCODE_BACKSPACE) m_backDown = false;
+        if (code == KEYCODE_D) m_debugDown = false;
         if (code == KEYCODE_RETURN || code == KEYCODE_ENTER) m_enterDown = false;
         if (code == KEYCODE_DELETE) m_deleteDown = false;
     }
@@ -775,6 +776,15 @@ namespace ifap
                 requestRedraw();
                 break;
 
+            case KEYCODE_D:
+                if (!mask && !m_debugDown && m_browser.mode == Mode::View)
+                {
+                    m_debugDown = true;
+                    setUsageGraph(!m_debug);
+                    requestRedraw();
+                }
+                break;
+
             case KEYCODE_A:
                 m_options.mask = !m_options.mask;
                 requestRedraw();
@@ -866,8 +876,12 @@ namespace ifap
         auto view = viewport();
         const float dpi = m_window.getContentScale();
         int pad = int(14 * dpi);
-        auto box = iris::Rect{0, 0, std::min(int(190 * dpi), view.w / 3),
-                                   std::min(int(135 * dpi), view.h / 3)}.fit(request.width, request.height);
+        auto extent = [](int size, int minimum)
+        {
+            return std::min(size / 3, std::max(minimum, size * 22 / 100));
+        };
+        auto box = iris::Rect{0, 0, extent(view.w, int(209 * dpi)),
+                                   extent(view.h, int(149 * dpi))}.fit(request.width, request.height);
         if (box.w < 2 || box.h < 2)
             return;
         box.x = view.x + view.w - pad - box.w;
@@ -891,17 +905,17 @@ namespace ifap
         int r = edge(request.translate.x, request.scale.x, box.w, 1);
         int t = edge(request.translate.y, request.scale.y, box.h, -1);
         int b = edge(request.translate.y, request.scale.y, box.h, 1);
-        auto rect = [&](int x, int y, int w, int h, bool accent = false)
+        auto rect = [&](int x, int y, int w, int h, bool outline = false)
         {
+            const float value = outline ? 1.0f : 0.0f;
             m_renderer.drawSolidRect(box.x + x, m_renderer.swapchainHeight() - box.y - y - h,
-                w, h, accent ? theme::accent.x : 0, accent ? theme::accent.y : 0,
-                accent ? theme::accent.z : 0, mini.opacity * (accent ? 1 : 0.58f));
+                w, h, value, value, value, mini.opacity * (outline ? 1 : 0.58f));
         };
         rect(0, 0, box.w, t);
         rect(0, b, box.w, box.h - b);
         rect(0, t, l, b - t);
         rect(r, t, box.w - r, b - t);
-        int line = std::max(1, int(dpi));
+        int line = std::max(2, int(std::round(1.5f * dpi)));
         m_visible = {box.x + l, box.y + t, r - l, b - t};
         rect(l - line, t - line, r - l + 2 * line, line, true);
         rect(l - line, b, r - l + 2 * line, line, true);
@@ -930,11 +944,13 @@ namespace ifap
             requestRedraw();
 
         float zoom = 0;
+        bool hdr = false;
         PreviewState preview = PreviewState::Pending;
         m_overview = {};
         if (frame_active && m_browser.mode != Mode::Grid)
         {
             ImageDrawRequest request = makeDrawRequest();
+            hdr = request.needs_tonemap;
             if (m_browser.mode == Mode::List)
             {
                 // Presentation settling keeps frames running after upload. The
@@ -984,7 +1000,7 @@ namespace ifap
                 [&](iris::Widgets& ui, VkExtent2D extent)
                 {
                     m_browser.draw(ui, extent, files, m_options, zoom, m_current_task.get(),
-                                   preview, m_debug);
+                                   preview, m_debug, hdr);
                 });
         }
         else

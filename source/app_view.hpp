@@ -69,6 +69,7 @@ namespace ifap
         void warmGrid();
         bool m_enterDown = false;
         bool m_backDown = false;
+        bool m_debugDown = false;
         bool m_deleteDown = false;
         bool m_spaceDown = false;
         Keycode m_listKey = KEYCODE_NONE;

@@ -45,7 +45,7 @@ namespace ifap
         int sidebarOffset = 0;
         int sidebarLimit = 0;
         iris::Rect sidebar {};
-        void drawAdjustments(iris::Widgets& ui, iris::Rect image, int height, const ViewOptions& options);
+        void drawAdjustments(iris::Widgets& ui, iris::Rect image, int height, const ViewOptions& options, bool hdr);
         iris::Rect tabs[3] {};
         iris::Rect filters[5] {};
         iris::Rect graphButton {}, alphaButton {}, checkerButton {}, associationButton {}, fitButton {}, actualButton {};
@@ -89,6 +89,6 @@ namespace ifap
         bool prepare(VKRenderer& renderer, TextureCache& cache, float dpi);
         bool drawThumbnails(VKRenderer& renderer, const TextureCache& cache) { return thumbnails.draw(renderer, cache); }
         void draw(iris::Widgets& ui, VkExtent2D extent, const ImageFileIndexer& files,
-                  const ViewOptions& options, float zoom, const DecodeTask* current, PreviewState previewState, bool graphEnabled);
+                  const ViewOptions& options, float zoom, const DecodeTask* current, PreviewState previewState, bool graphEnabled, bool hdr);
     };
 }

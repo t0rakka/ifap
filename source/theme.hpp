@@ -5,7 +5,7 @@
 namespace ifap::theme
 {
     // Linear RGB, relative to reference white. Keep the same accent in
-    // the widgets, histogram and navigator on SDR and HDR surfaces.
+    // the widgets and histogram on SDR and HDR surfaces.
     inline const iris::Color accent {0.80f, 0.648f, 0.004f, 1};
     inline constexpr float background = 0.008f;
 

@@ -148,7 +148,7 @@ namespace ifap
         return count != 0;
     }
 
-    void Browser::drawAdjustments(iris::Widgets& ui, Rect image, int height, const ViewOptions& options)
+    void Browser::drawAdjustments(iris::Widgets& ui, Rect image, int height, const ViewOptions& options, bool hdr)
     {
         auto px = [&](int n) { return ui.px(n); };
         const auto& c = ui.colors;
@@ -171,8 +171,8 @@ namespace ifap
         canvas.draw({h.x + h.w, h.y, right - h.x - h.w, h.h}, c.panel);
         canvas.draw({image.x, h.y + h.h, image.w, height - h.y - h.h}, c.panel);
         ui.caption({h.x, h.y - px(25), h.w, px(24)},
-            options.mask ? "ALPHA     0 – 1" : "LUMINANCE     −12 … +8 EV", c.muted, 11);
-        if (!options.mask && h.w > px(275))
+            options.mask ? "ALPHA     0 – 1" : hdr ? "RGB     −12 … +8 EV" : "RGB     sRGB   0 – 255", c.muted, 11);
+        if (hdr && !options.mask && h.w > px(275))
             ui.label(h.x + h.w - px(73), h.y - px(13), "0 EV   White", c.yellow, 11);
 
         const int left = image.x + px(12);
@@ -520,7 +520,7 @@ namespace ifap
     }
 
     void Browser::draw(iris::Widgets& ui, VkExtent2D extent, const ImageFileIndexer& files,
-                       const ViewOptions& options, float zoom, const DecodeTask* current, PreviewState previewState, bool graphEnabled)
+                       const ViewOptions& options, float zoom, const DecodeTask* current, PreviewState previewState, bool graphEnabled, bool hdr)
     {
         const int width = int(extent.width), height = int(extent.height);
         auto px = [&](int n) { return ui.px(n); };
@@ -531,7 +531,7 @@ namespace ifap
         {
             canvas.preview({ 0, 0, width, height }, extent);
             const Rect image = viewport(width, height, scale);
-            drawAdjustments(ui, image, height, options);
+            drawAdjustments(ui, image, height, options, hdr);
             canvas.draw({ 0, 0, image.x, height }, c.panel);
             const int row = std::clamp((height - px(494)) / 6, px(30), px(40));
             sidebar = {0, px(52), image.x, std::max(0, height - px(52))};

@@ -66,6 +66,7 @@ On compact Mac keyboards use Ctrl+Fn+Delete for forward Delete.
 |-----|--------|
 | `V` / `G` / `L` | View / Grid / List |
 | Tab | Cycle modes |
+| `D` | Toggle the usage graph in View, including image-only mode |
 | Space | List toggles and advances. Grid toggles the selected tile. |
 | Ctrl + Delete | Move tagged local files to trash in Grid or List |
 | Enter | Toggle between the current workspace and image only |
@@ -124,10 +125,12 @@ They leave files, thumbnails, List previews and the alpha mask unchanged.
   threshold and blue marks negative channels. The threshold is relative to
   reference white. The default +3 EV represents 8× white. This is a manual
   inspection target independent of the physical display peak.
-- **Histogram** shows exposed luminance before sharpening and display mapping.
-  The horizontal axis spans −12 to +8 EV with the accent color at reference white and
-  red at the enabled clipping threshold. A single channel can exceed the
-  threshold even when luminance stays below it. Heights use logarithmic counts.
+- **Histogram** overlays the exposed red, green and blue channels before sharpening
+  and display mapping. Overlapping channels add together, so equal RGB looks white.
+  SDR uses 256 sRGB levels (0–255). Values above white collect at 255.
+  HDR uses 1024 bins from −12 to +8 EV, with reference white in the accent color
+  and the enabled clipping threshold in red. The graph interpolates between bins
+  and uses a shared logarithmic height scale.
   The GPU samples the whole decoded texture up to a 1024 × 1024 grid, so tiny
   highlights can be missed. Alpha mode shows a linear 0–1 coverage axis.
 
