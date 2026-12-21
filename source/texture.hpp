@@ -57,6 +57,8 @@ namespace ifap
         size_t file_bytes = 0;
         double read_ms = 0;
         ImageInspect details;
+        bool premultiplied = false;
+        bool hasAlpha = false;
         int header_width = 0;
         int header_height = 0;
         std::atomic<bool> header_ready { false };

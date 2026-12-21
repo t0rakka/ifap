@@ -76,6 +76,7 @@ namespace ifap
             }
             Bitmap linear(samples.width, samples.height, full);
             linearize(linear, samples, header.color);
+            const bool associated = header.premultiplied || header.format.isPreMultiplied();
             Bitmap small(tw, th, full);
             for (int y = 0; y < th; ++y)
             {
@@ -86,8 +87,11 @@ namespace ifap
                 {
                     const float alpha = a[3] + a[7] + b[3] + b[7];
                     for (int c = 0; c < 3; ++c)
-                        *dst++ = (a[c] * a[3] + a[c+4] * a[7] + b[c] * b[3] + b[c+4] * b[7])
-                               / std::max(alpha, 1e-6f);
+                    {
+                        const float sum = associated ? a[c] + a[c+4] + b[c] + b[c+4]
+                            : a[c]*a[3] + a[c+4]*a[7] + b[c]*b[3] + b[c+4]*b[7];
+                        *dst++ = sum / std::max(alpha, 1e-6f);
+                    }
                     *dst++ = alpha * 0.25f;
                 }
             }
@@ -256,7 +260,7 @@ namespace ifap
                 region = { n % across * side, n / across * side,
                            std::max(1, image.sample_width * side / longest),
                            std::max(1, image.sample_height * side / longest) };
-                if (!renderer.drawThumbnail(atlas, image.handle, region))
+                if (!renderer.drawThumbnail(atlas, image.handle, region, task->header_ready.load() && task->premultiplied))
                     return true; // descriptor budget exhausted, continue next frame
             }
             *slot = { index, tick, region };

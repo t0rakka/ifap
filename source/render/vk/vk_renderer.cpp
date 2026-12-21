@@ -3,13 +3,14 @@
     Copyright 2013-2026 Twilight 3D Finland Oy. All rights reserved.
 */
 #include "vk_renderer.hpp"
-#include "../image_shaders.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <cstddef>
 #include <vector>
 
+#include <mango/filesystem/file.hpp>
 #include <mango/vulkan/vulkan.hpp>
 #include <mango/vulkan/compiler.hpp>
 #include <mango/vulkan/allocator.hpp>
@@ -26,6 +27,10 @@ namespace ifap
         {
             float transform[4];
             float texScale[2];
+            int filterMode;
+            int flags;
+            float checkerSize;
+            float opacity;
         };
 
         struct SolidPushConstants
@@ -35,7 +40,7 @@ namespace ifap
         };
 
         static_assert(offsetof(ProcessingPushConstants, texScale) == 16);
-        static_assert(sizeof(ProcessingPushConstants) == 24);
+        static_assert(sizeof(ProcessingPushConstants) == 40);
 
         constexpr VkFormat kProcessingFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 
@@ -227,8 +232,7 @@ namespace ifap
         VkCommandPool m_transferCommandPool = VK_NULL_HANDLE;
         VkDeviceSize m_uploadBytesPerBatch = 8 * 1024 * 1024;
         VkShaderModule m_processingVertexShader = VK_NULL_HANDLE;
-        VkShaderModule m_processingFragmentShaderBilinear = VK_NULL_HANDLE;
-        VkShaderModule m_processingFragmentShaderBicubic = VK_NULL_HANDLE;
+        VkShaderModule m_imageFragmentShader = VK_NULL_HANDLE;
         VkShaderModule m_thumbnailFragmentShader = VK_NULL_HANDLE;
         VkDescriptorSetLayout m_contentDescriptorSetLayout = VK_NULL_HANDLE;
         VkPipelineLayout m_processingPipelineLayout = VK_NULL_HANDLE;
@@ -244,10 +248,8 @@ namespace ifap
         static constexpr u32 kContentDescriptorsPerImage = 16;
         std::vector<VkDescriptorSet> m_contentDescriptors;
         u32 m_contentDescriptorCursor = 0;
-        VkPipeline m_pipelineBilinearBlend = VK_NULL_HANDLE;
-        VkPipeline m_pipelineBilinearNoBlend = VK_NULL_HANDLE;
-        VkPipeline m_pipelineBicubicBlend = VK_NULL_HANDLE;
-        VkPipeline m_pipelineBicubicNoBlend = VK_NULL_HANDLE;
+        VkPipeline m_imagePipeline = VK_NULL_HANDLE;
+        VkPipeline m_overviewPipeline = VK_NULL_HANDLE;
         VkPipeline m_pipelineThumbnail = VK_NULL_HANDLE;
         VkShaderModule m_solidVertexShader = VK_NULL_HANDLE;
         VkShaderModule m_solidFragmentShader = VK_NULL_HANDLE;
@@ -306,7 +308,6 @@ namespace ifap
         bool m_command_buffer_recording = false;
         bool m_processing_rendering_active = false;
         bool m_content_drawn = false;
-        bool m_blend_enabled = true;
         int m_max_texture_dimension = 0;
         float m_clear_color[4] = { 0.06f, 0.06f, 0.06f, 1.0f };
         OutputTransformOptions m_outputOptions;
@@ -358,7 +359,6 @@ namespace ifap
         size_t submitUploadRegions(GpuTexture& texture, const TextureRegionUpload* regions, size_t count);
         void clearTexture(GpuTexture& texture);
         VkSampler selectSampler(TextureFilter filter) const;
-        VkPipeline selectPipeline(const ImageDrawRequest& request) const;
         bool recordDraw(const ImageDrawRequest& request, GpuTexture* atlas = nullptr);
         void recordSolidRect(int x, int y, int width, int height, float r, float g, float b, float a);
         void ensureProcessingRendering();
@@ -372,7 +372,7 @@ namespace ifap
 
         void initialize();
         void resize(int width, int height);
-        bool beginFrame(float clear_r, float clear_g, float clear_b, float clear_a, bool blend);
+        bool beginFrame(float clear_r, float clear_g, float clear_b, float clear_a);
         void drawImage(const ImageDrawRequest& request);
         void drawSolidRect(int x, int y, int width, int height, float r, float g, float b, float a);
         void endFrame(TextureHandle atlas, int x, int y, const Overlay& overlay);
@@ -404,6 +404,8 @@ namespace ifap
 
         m_allocator = std::make_unique<Allocator>(window.instance(), m_physicalDevice, m_device, VK_API_VERSION_1_3);
 
+        createShaders();
+
         VkSemaphoreTypeCreateInfo timelineType =
         {
             .sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO,
@@ -428,7 +430,6 @@ namespace ifap
 
         vkCreateCommandPool(m_device, &poolInfo, nullptr, &m_transferCommandPool);
 
-        createShaders();
         createSamplers();
         createDescriptorResources();
         createGeometry();
@@ -477,15 +478,8 @@ namespace ifap
                 vkDestroyShaderModule(m_device, m_processingVertexShader, nullptr);
             }
 
-            if (m_processingFragmentShaderBilinear)
-            {
-                vkDestroyShaderModule(m_device, m_processingFragmentShaderBilinear, nullptr);
-            }
-
-            if (m_processingFragmentShaderBicubic)
-            {
-                vkDestroyShaderModule(m_device, m_processingFragmentShaderBicubic, nullptr);
-            }
+            if (m_imageFragmentShader)
+                vkDestroyShaderModule(m_device, m_imageFragmentShader, nullptr);
             if (m_thumbnailFragmentShader)
             {
                 vkDestroyShaderModule(m_device, m_thumbnailFragmentShader, nullptr);
@@ -1325,17 +1319,10 @@ namespace ifap
     {
         destroyPipelines();
 
-        m_pipelineBilinearBlend = createGraphicsPipeline(m_device, kProcessingFormat, m_processingPipelineLayout,
-            m_processingVertexShader, m_processingFragmentShaderBilinear, true);
-
-        m_pipelineBilinearNoBlend = createGraphicsPipeline(m_device, kProcessingFormat, m_processingPipelineLayout,
-            m_processingVertexShader, m_processingFragmentShaderBilinear, false);
-
-        m_pipelineBicubicBlend = createGraphicsPipeline(m_device, kProcessingFormat, m_processingPipelineLayout,
-            m_processingVertexShader, m_processingFragmentShaderBicubic, true);
-
-        m_pipelineBicubicNoBlend = createGraphicsPipeline(m_device, kProcessingFormat, m_processingPipelineLayout,
-            m_processingVertexShader, m_processingFragmentShaderBicubic, false);
+        m_imagePipeline = createGraphicsPipeline(m_device, kProcessingFormat, m_processingPipelineLayout,
+            m_processingVertexShader, m_imageFragmentShader, false);
+        m_overviewPipeline = createGraphicsPipeline(m_device, kProcessingFormat, m_processingPipelineLayout,
+            m_processingVertexShader, m_imageFragmentShader, true);
         m_pipelineThumbnail = createGraphicsPipeline(m_device, kProcessingFormat, m_processingPipelineLayout,
             m_processingVertexShader, m_thumbnailFragmentShader, false);
 
@@ -1453,36 +1440,28 @@ namespace ifap
     {
         Compiler compiler;
 
-        const std::string processingVertexSource = shaders::processingVertexShader();
-        const std::string processingBilinearSource = shaders::fragmentShaderProcessingBilinear();
-        const std::string processingBicubicSource = shaders::fragmentShaderProcessingBicubic();
-
-        Shader processingVertexShader = compiler.compile(processingVertexSource.c_str(), ShaderStage::Vertex);
-        Shader processingBilinear = compiler.compile(processingBilinearSource.c_str(), ShaderStage::Fragment);
-        Shader processingBicubic = compiler.compile(processingBicubicSource.c_str(), ShaderStage::Fragment);
-
-        Shader thumbnail = compiler.compile(shaders::thumbnailFragmentShader, ShaderStage::Fragment);
-        if (!processingVertexShader || !processingBilinear || !processingBicubic || !thumbnail)
+        auto compile = [&](const char* name, ShaderStage stage)
         {
-            printLine(Print::Error, "VKRenderer: shader compilation failed.");
-            return;
-        }
+            const std::string path = IFAP_DATA_DIR "/shaders/" + std::string(name);
+            filesystem::File file(path);
+            if (!file.size())
+                MANGO_EXCEPTION("Empty shader file: {}", path);
+            std::string_view source(reinterpret_cast<const char*>(file.data()), size_t(file.size()));
+            Shader shader = compiler.compile(source, stage);
+            if (!shader)
+                MANGO_EXCEPTION("Failed to compile {}: {}", path, shader.log);
+            return shader;
+        };
+
+        Shader processingVertexShader = compile("image.vert", ShaderStage::Vertex);
+        Shader image = compile("image.frag", ShaderStage::Fragment);
+        Shader thumbnail = compile("thumbnail.frag", ShaderStage::Fragment);
+        Shader solidVertexShader = compile("solid.vert", ShaderStage::Vertex);
+        Shader solidFragmentShader = compile("solid.frag", ShaderStage::Fragment);
 
         m_processingVertexShader = Compiler::createShaderModule(m_device, processingVertexShader);
-        m_processingFragmentShaderBilinear = Compiler::createShaderModule(m_device, processingBilinear);
-        m_processingFragmentShaderBicubic = Compiler::createShaderModule(m_device, processingBicubic);
+        m_imageFragmentShader = Compiler::createShaderModule(m_device, image);
         m_thumbnailFragmentShader = Compiler::createShaderModule(m_device, thumbnail);
-
-        const std::string solidVertexSource = shaders::solidVertexShader();
-        const std::string solidFragmentSource = shaders::solidFragmentShader();
-        Shader solidVertexShader = compiler.compile(solidVertexSource.c_str(), ShaderStage::Vertex);
-        Shader solidFragmentShader = compiler.compile(solidFragmentSource.c_str(), ShaderStage::Fragment);
-        if (!solidVertexShader || !solidFragmentShader)
-        {
-            printLine(Print::Error, "VKRenderer: solid overlay shader compilation failed.");
-            return;
-        }
-
         m_solidVertexShader = Compiler::createShaderModule(m_device, solidVertexShader);
         m_solidFragmentShader = Compiler::createShaderModule(m_device, solidFragmentShader);
     }
@@ -1612,48 +1591,23 @@ namespace ifap
             }
         };
 
-        destroy(m_pipelineBilinearBlend);
-        destroy(m_pipelineBilinearNoBlend);
-        destroy(m_pipelineBicubicBlend);
-        destroy(m_pipelineBicubicNoBlend);
+        destroy(m_imagePipeline);
+        destroy(m_overviewPipeline);
         destroy(m_pipelineThumbnail);
         destroy(m_pipelineSolidBlend);
     }
 
     VkSampler VKRenderer::Impl::selectSampler(TextureFilter filter) const
     {
-        switch (filter)
-        {
-            case TextureFilter::NEAREST:
-                return m_samplerNearest;
-
-            case TextureFilter::BILINEAR:
-            case TextureFilter::BICUBIC:
-                return m_samplerLinear;
-        }
-
-        return m_samplerLinear;
+        return filter == TextureFilter::NEAREST ? m_samplerNearest : m_samplerLinear;
     }
 
-    VkPipeline VKRenderer::Impl::selectPipeline(const ImageDrawRequest& request) const
-    {
-        const bool bicubic = request.filter == TextureFilter::BICUBIC;
-
-        if (m_blend_enabled)
-        {
-            return bicubic ? m_pipelineBicubicBlend : m_pipelineBilinearBlend;
-        }
-
-        return bicubic ? m_pipelineBicubicNoBlend : m_pipelineBilinearNoBlend;
-    }
-
-    bool VKRenderer::Impl::beginFrame(float clear_r, float clear_g, float clear_b, float clear_a, bool blend)
+    bool VKRenderer::Impl::beginFrame(float clear_r, float clear_g, float clear_b, float clear_a)
     {
         m_clear_color[0] = clear_r;
         m_clear_color[1] = clear_g;
         m_clear_color[2] = clear_b;
         m_clear_color[3] = clear_a;
-        m_blend_enabled = blend;
         m_command_buffer_recording = false;
         m_processing_rendering_active = false;
         m_content_drawn = false;
@@ -1809,7 +1763,11 @@ namespace ifap
                     IFAP_DATA_DIR "/icons/nearest.png",
                     IFAP_DATA_DIR "/icons/bilinear.png",
                     IFAP_DATA_DIR "/icons/bicubic.png",
+                    IFAP_DATA_DIR "/icons/catmull.png",
+                    IFAP_DATA_DIR "/icons/lanczos.png",
                     IFAP_DATA_DIR "/icons/usage.png",
+                    IFAP_DATA_DIR "/icons/alpha.png",
+                    IFAP_DATA_DIR "/icons/color.png",
                 };
                 widgets = std::make_unique<iris::Widgets>(device,
                     IFAP_DATA_DIR "/fonts/IBMPlexSans-Regular.ttf", icons);
@@ -1898,6 +1856,11 @@ namespace ifap
         push.transform[3] = request.scale.y;
         push.texScale[0] = 1.0f / float(std::max(1, request.width));
         push.texScale[1] = 1.0f / float(std::max(1, request.height));
+        push.filterMode = int(request.filter);
+        push.flags = (request.showAlpha ? 1 : 0) | (request.checker ? 2 : 0) |
+                     (request.premultiplied ? 4 : 0) | (request.hasAlpha ? 8 : 0);
+        push.checkerSize = std::max(1.0f, std::round(12.0f * m_window.getContentScale()));
+        push.opacity = request.opacity;
 
         VkCommandBuffer commandBuffer = frameCommandBuffer(imageIndex);
 
@@ -1934,7 +1897,7 @@ namespace ifap
 
         vkCmdSetViewport(commandBuffer, 0, 1, &request.viewport);
         vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                          atlas ? m_pipelineThumbnail : selectPipeline(request));
+                          atlas ? m_pipelineThumbnail : (request.opacity < 1.0f ? m_overviewPipeline : m_imagePipeline));
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_processingPipelineLayout,
             0, 1, &descriptor, 0, nullptr);
         vkCmdPushConstants(commandBuffer, m_processingPipelineLayout,
@@ -1957,13 +1920,14 @@ namespace ifap
         return true;
     }
 
-    bool VKRenderer::drawThumbnail(TextureHandle atlas, TextureHandle source, iris::Rect region)
+    bool VKRenderer::drawThumbnail(TextureHandle atlas, TextureHandle source, iris::Rect region, bool premultiplied)
     {
         auto* target = m_impl->getTexture(atlas);
         if (!target || target->format != PixelFormat::RGBA16F || m_impl->m_processing_rendering_active)
             return false;
         ImageDrawRequest request;
         request.texture = source;
+        request.premultiplied = premultiplied;
         request.scale = float32x2(1.0f);
         request.translate = float32x2(0.0f);
         request.viewport = {float(region.x), float(region.y), float(region.w), float(region.h), 0, 1};
@@ -2088,7 +2052,7 @@ namespace ifap
 
     void VKRenderer::initialize() { m_impl->initialize(); }
     void VKRenderer::resize(int width, int height) { m_impl->resize(width, height); }
-    bool VKRenderer::beginFrame(float clear_r, float clear_g, float clear_b, float clear_a, bool blend) { return m_impl->beginFrame(clear_r, clear_g, clear_b, clear_a, blend); }
+    bool VKRenderer::beginFrame(float clear_r, float clear_g, float clear_b, float clear_a) { return m_impl->beginFrame(clear_r, clear_g, clear_b, clear_a); }
     void VKRenderer::drawImage(const ImageDrawRequest& request) { m_impl->drawImage(request); }
     void VKRenderer::drawSolidRect(int x, int y, int width, int height, float r, float g, float b, float a)
     {

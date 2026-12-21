@@ -4,6 +4,7 @@
 */
 #include "app_view.hpp"
 
+#include <cmath>
 #include <string>
 #include <filesystem>
 
@@ -192,6 +193,10 @@ namespace ifap
     {
         m_translate = float32x2(0.0f, 0.0f);
         m_scale = 1.0f;
+        m_options.actualSize = false;
+        m_until = 0;
+        m_overview = {};
+        m_dragOverview = false;
     }
 
     float32x2 AppView::computeAspect() const
@@ -206,8 +211,8 @@ namespace ifap
             display = m_current_task;
 
         int32x2 image_size;
-        image_size.x = std::max(1, display ? display->texture.width : 1);
-        image_size.y = std::max(1, display ? display->texture.height : 1);
+        image_size.x = std::max(1, display ? display->texture.sample_width : 1);
+        image_size.y = std::max(1, display ? display->texture.sample_height : 1);
 
         float32x2 aspect;
         aspect.x = float(window_size.x) / float(image_size.x);
@@ -245,9 +250,15 @@ namespace ifap
         int32x2 window_size(view.w, view.h);
         window_size.y = std::max(1, window_size.y);
 
-        float s = m_scale - m_scale * (m_mouse_scale.delta.y / float(window_size.y) * 4.0f);
-        s = std::max(0.3f, s);
-        return s;
+        if (m_options.actualSize)
+        {
+            auto task = m_texture_cache.findDisplayTask(m_current_index, m_nav_direction);
+            if (task && task->texture.sample_width && task->texture.sample_height)
+                return std::max(float(task->texture.sample_width) / std::max(view.w, 1),
+                                float(task->texture.sample_height) / window_size.y);
+        }
+        float exponent = -4.0f * m_mouse_scale.delta.y / window_size.y;
+        return std::clamp(m_scale * std::exp2(exponent), std::min(m_scale, 0.3f), 65536.0f);
     }
 
     ImageDrawRequest AppView::makeDrawRequest() const
@@ -266,12 +277,28 @@ namespace ifap
             request.texture = texture.handle;
             request.width = texture.sample_width;
             request.height = texture.sample_height;
+            request.showAlpha = m_options.mask;
+            request.checker = m_options.checker;
+            bool ready = display->header_ready.load();
+            request.hasAlpha = (ready && display->hasAlpha) || m_options.alpha == AlphaMode::Straight;
+            request.premultiplied = m_options.alpha == AlphaMode::Premultiplied ||
+                (m_options.alpha == AlphaMode::Auto && ready && display->premultiplied);
+            if (m_options.actualSize && request.width && request.height)
+            {
+                const auto view = viewport();
+                scale = float32x2(float(request.width) / std::max(view.w, 1),
+                                  float(request.height) / std::max(view.h, 1));
+                // Align texel boundaries even for odd-sized viewports.
+                float32x2 size(float(request.width), float(request.height));
+                float32x2 offset = (float32x2(float(view.w), float(view.h)) - size + translate * size) * 0.5f;
+                translate += (round(offset) - offset) * 2.0f / size;
+            }
             request.linear = texture.linear;
             request.needs_tonemap = texture.needs_tonemap;
         }
         request.translate = translate;
         request.scale = scale;
-        request.filter = m_texture_filter;
+        request.filter = m_options.filter;
 
         return request;
     }
@@ -399,6 +426,8 @@ namespace ifap
         interruptIdle();
         if (m_browser.mode == Mode::View)
             m_browser.selected = m_current_index;
+        m_dragOverview = false;
+        m_overview = {};
         m_mouse_translate.end();
         m_mouse_scale.end();
         m_listKey = KEYCODE_NONE;
@@ -416,19 +445,28 @@ namespace ifap
 
     void AppView::onMouseMove(int x, int y)
     {
-        const bool overControl = m_browser.tab() >= 0 || m_browser.filter() >= 0 || m_browser.overGraph();
+        auto overControl = [&] {
+            return m_browser.tab() >= 0 || m_browser.filter() >= 0 ||
+                   m_browser.control() != KEYCODE_NONE || m_browser.overGraph();
+        };
+        bool wasOverControl = overControl();
         m_browser.point(x, y);
-        if (overControl || m_browser.mode == Mode::Grid || m_browser.tab() >= 0 || m_browser.filter() >= 0 || m_browser.overGraph())
+        if (wasOverControl || m_browser.mode == Mode::Grid || overControl())
             requestRedraw();
         if (m_browser.mode != Mode::View)
             return;
-        m_mouse_translate.update(x, y);
-        m_mouse_scale.update(x, y);
-
-        if (m_mouse_translate.enable || m_mouse_scale.enable)
+        if (m_dragOverview)
         {
+            navigate(x, y);
+            return;
+        }
+        if (m_overview.contains(x, y) || m_mouse_translate.enable || m_mouse_scale.enable)
+        {
+            m_until = Time::ms() + 1500;
             requestRedraw();
         }
+        m_mouse_translate.update(x, y);
+        m_mouse_scale.update(x, y);
     }
 
     void AppView::onMouseClick(int x, int y, MouseButton button, int count)
@@ -442,6 +480,12 @@ namespace ifap
                 mode(Mode(tab));
                 return;
             }
+            if (auto key = m_browser.control(); key != KEYCODE_NONE)
+            {
+                if (count == 1)
+                    onKeyPress(key, 0);
+                return;
+            }
             if (m_browser.overGraph())
             {
                 if (count == 1)
@@ -451,7 +495,7 @@ namespace ifap
             }
             if (int filter = m_browser.filter(); filter >= 0)
             {
-                m_texture_filter = TextureFilter(filter);
+                m_options.filter = TextureFilter(filter);
                 requestRedraw();
                 return;
             }
@@ -465,8 +509,33 @@ namespace ifap
                     commitNavigation(m_browser.selected);
             }
             if (button == MOUSEBUTTON_LEFT && count == 1)
-                m_browser.toggleTag(m_browser.hit());
+            {
+                const size_t index = m_browser.hit();
+                if (m_browser.overPreview() || (m_browser.mode == Mode::Grid && index != size_t(-1)))
+                {
+                    // point() already selected the tile under the pointer.
+                    mode(Mode::View);
+                    return;
+                }
+                if (m_browser.mode == Mode::List && index != size_t(-1))
+                {
+                    m_browser.selected = index;
+                    if (index != m_current_index)
+                        commitNavigation(index);
+                }
+            }
             requestRedraw();
+            return;
+        }
+        if (button == MOUSEBUTTON_LEFT && (m_dragOverview || (count && m_overview.contains(x, y))))
+        {
+            m_dragOverview = count != 0;
+            if (count)
+            {
+                m_offset = m_visible.contains(x, y) ?
+                    int32x2(x - m_visible.x - m_visible.w / 2, y - m_visible.y - m_visible.h / 2) : int32x2(0, 0);
+                navigate(x, y);
+            }
             return;
         }
         if (count && !viewport().contains(x, y))
@@ -501,6 +570,8 @@ namespace ifap
             case MOUSEBUTTON_RIGHT:
                 if (count)
                 {
+                    m_scale = computeScale();
+                    m_options.actualSize = false;
                     m_mouse_scale.begin(x, y);
                     requestRedraw();
                 }
@@ -513,10 +584,21 @@ namespace ifap
                 break;
 
             case MOUSEBUTTON_WHEEL:
-                m_scale += count / 120.0f * m_scale / 6.0f;
-                m_scale = std::max(0.3f, m_scale);
+            {
+                const auto view = viewport();
+                float old = computeScale();
+                m_options.actualSize = false;
+                m_scale = std::clamp(old * std::pow(1.166667f, count / 120.0f), std::min(old, 0.3f), 65536.0f);
+                float32x2 pointer(2.0f * (x - view.x) / view.w - 1, 2.0f * (y - view.y) / view.h - 1);
+                auto aspect = computeAspect();
+                m_translate += pointer / aspect * (1 / m_scale - 1 / old);
+                // Keep the pointer anchored until a fitted edge is reached.
+                auto limit = max(float32x2(0.0f), float32x2(1.0f) - float32x2(1.0f) / (aspect * m_scale));
+                m_translate = min(max(m_translate, -limit), limit);
+                m_until = Time::ms() + 1500;
                 requestRedraw();
                 break;
+            }
 
             default:
                 break;
@@ -538,6 +620,7 @@ namespace ifap
             requestRedraw();
         }
         if (code == KEYCODE_SPACE) m_spaceDown = false;
+        if (code == KEYCODE_BACKSPACE) m_backDown = false;
         if (code == KEYCODE_RETURN || code == KEYCODE_ENTER) m_enterDown = false;
         if (code == KEYCODE_DELETE) m_deleteDown = false;
     }
@@ -587,8 +670,11 @@ namespace ifap
         switch (code)
         {
             case KEYCODE_BACKSPACE:
-                if (m_browser.mode == Mode::View && !mask)
-                    mode(Mode::Grid);
+                if (!mask && !m_backDown)
+                {
+                    m_backDown = true;
+                    mode(m_browser.backTarget());
+                }
                 break;
             case KEYCODE_G: mode(Mode::Grid); break;
             case KEYCODE_L: mode(Mode::List); break;
@@ -607,7 +693,7 @@ namespace ifap
                 if (!m_spaceDown && m_browser.mode != Mode::View)
                 {
                     m_spaceDown = true;
-                    m_browser.toggleTag(m_browser.selected);
+                    m_browser.toggleTag();
                     if (m_browser.mode == Mode::List)
                     {
                         stepList(KEYCODE_DOWN);
@@ -640,20 +726,46 @@ namespace ifap
                 break;
 
             case KEYCODE_1:
-                m_texture_filter = TextureFilter::NEAREST;
+                m_options.filter = TextureFilter::NEAREST;
                 requestRedraw();
                 break;
             case KEYCODE_2:
-                m_texture_filter = TextureFilter::BILINEAR;
+                m_options.filter = TextureFilter::BILINEAR;
                 requestRedraw();
                 break;
             case KEYCODE_3:
-                m_texture_filter = TextureFilter::BICUBIC;
+                m_options.filter = TextureFilter::BICUBIC;
+                requestRedraw();
+                break;
+
+            case KEYCODE_4:
+            case KEYCODE_5:
+                m_options.filter = code == KEYCODE_4 ? TextureFilter::CATMULL_ROM : TextureFilter::LANCZOS;
+                requestRedraw();
+                break;
+
+            case KEYCODE_0:
+            case KEYCODE_Z:
+                resetTransformation();
+                m_options.actualSize = code == KEYCODE_Z;
+                m_until = Time::ms() + 1500;
+                requestRedraw();
+                break;
+
+            case KEYCODE_A:
+                m_options.mask = !m_options.mask;
+                requestRedraw();
+                break;
+
+            case KEYCODE_P:
+                if (!m_options.mask && m_options.checker)
+                    m_options.alpha = AlphaMode((int(m_options.alpha) + 1) % 3);
                 requestRedraw();
                 break;
 
             case KEYCODE_B:
-                m_alpha_blend = !m_alpha_blend;
+                if (!m_options.mask)
+                    m_options.checker = !m_options.checker;
                 requestRedraw();
                 break;
 
@@ -706,6 +818,72 @@ namespace ifap
         // onSwapchainResize, which is driven from beginDraw(), not Window::onResize).
     }
 
+    void AppView::navigate(int x, int y)
+    {
+        if (!m_overview.w || !m_overview.h)
+            return;
+        auto scale = computeAspect() * computeScale();
+        auto pan = [](int pos, int extent, float zoom)
+        {
+            float limit = std::max(0.0f, 1 - 1 / zoom);
+            return std::clamp(1 - 2.0f * pos / extent, -limit, limit);
+        };
+        m_translate.x = pan(x - m_offset.x - m_overview.x, m_overview.w, scale.x);
+        m_translate.y = pan(y - m_offset.y - m_overview.y, m_overview.h, scale.y);
+        m_until = Time::ms() + 1500;
+        requestRedraw();
+    }
+
+    void AppView::drawNavigator(const ImageDrawRequest& request)
+    {
+        const auto now = Time::ms();
+        if ((!m_dragOverview && now >= m_until) || (request.scale.x <= 1 && request.scale.y <= 1))
+            return;
+
+        auto view = viewport();
+        const float dpi = m_window.getContentScale();
+        int pad = int(14 * dpi);
+        auto box = iris::Rect{0, 0, std::min(int(190 * dpi), view.w / 3),
+                                   std::min(int(135 * dpi), view.h / 3)}.fit(request.width, request.height);
+        if (box.w < 2 || box.h < 2)
+            return;
+        box.x = view.x + view.w - pad - box.w;
+        box.y = view.y + view.h - pad - box.h;
+        m_overview = box;
+
+        ImageDrawRequest mini = request;
+        mini.viewport = {float(box.x), float(box.y), float(box.w), float(box.h), 0, 1};
+        mini.scale = float32x2(1.0f);
+        mini.translate = float32x2(0.0f);
+        mini.filter = TextureFilter::BILINEAR;
+        mini.opacity = m_dragOverview ? 1.0f : std::min(1.0f, float(m_until - now) / 200);
+        m_renderer.drawImage(mini);
+
+        auto edge = [](float t, float s, int extent, int sign)
+        {
+            return int(std::round(std::clamp((1 - t + sign / s) * 0.5f, 0.0f, 1.0f) * extent));
+        };
+        int l = edge(request.translate.x, request.scale.x, box.w, -1);
+        int r = edge(request.translate.x, request.scale.x, box.w, 1);
+        int t = edge(request.translate.y, request.scale.y, box.h, -1);
+        int b = edge(request.translate.y, request.scale.y, box.h, 1);
+        auto rect = [&](int x, int y, int w, int h, bool accent = false)
+        {
+            m_renderer.drawSolidRect(box.x + x, m_renderer.swapchainHeight() - box.y - y - h,
+                w, h, accent ? 1.0f : 0, accent ? 0.72f : 0, 0, mini.opacity * (accent ? 1 : 0.58f));
+        };
+        rect(0, 0, box.w, t);
+        rect(0, b, box.w, box.h - b);
+        rect(0, t, l, b - t);
+        rect(r, t, box.w - r, b - t);
+        int line = std::max(1, int(dpi));
+        m_visible = {box.x + l, box.y + t, r - l, b - t};
+        rect(l - line, t - line, r - l + 2 * line, line, true);
+        rect(l - line, b, r - l + 2 * line, line, true);
+        rect(l - line, t, line, b - t, true);
+        rect(r, t, line, b - t, true);
+    }
+
     void AppView::renderFrame()
     {
         if (m_browser.mode == Mode::View)
@@ -718,7 +896,7 @@ namespace ifap
         else if (files.isRunning())
             m_window.requestFrameIn(0.060);
 
-        const bool frame_active = m_renderer.beginFrame(0.06f, 0.06f, 0.06f, 1.0f, m_alpha_blend);
+        const bool frame_active = m_renderer.beginFrame(0.06f, 0.06f, 0.06f, 1.0f);
 
         if (frame_active && (beforeWidth != m_renderer.swapchainWidth() || beforeHeight != m_renderer.swapchainHeight()))
             requestRedraw();
@@ -726,7 +904,9 @@ namespace ifap
         if (frame_active && m_browser.drawThumbnails(m_renderer, m_texture_cache))
             requestRedraw();
 
+        float zoom = 0;
         PreviewState preview = PreviewState::Pending;
+        m_overview = {};
         if (frame_active && m_browser.mode != Mode::Grid)
         {
             ImageDrawRequest request = makeDrawRequest();
@@ -750,7 +930,13 @@ namespace ifap
             const auto view = viewport();
             request.viewport = {float(view.x), float(view.y), float(view.w), float(view.h), 0.0f, 1.0f};
             if (request.texture && view.w > 0 && view.h > 0)
+            {
+                if (request.width > 0)
+                    zoom = request.scale.x * view.w / request.width;
                 m_renderer.drawImage(request);
+                if (m_browser.mode == Mode::View)
+                    drawNavigator(request);
+            }
         }
 
         if (frame_active && m_debug && m_browser.mode == Mode::View)
@@ -763,7 +949,7 @@ namespace ifap
             m_renderer.endFrame(m_browser.atlas(), m_browser.x, m_browser.y,
                 [&](iris::Widgets& ui, VkExtent2D extent)
                 {
-                    m_browser.draw(ui, extent, files, m_texture_filter, m_current_task.get(),
+                    m_browser.draw(ui, extent, files, m_options, zoom, m_current_task.get(),
                                    preview, m_debug);
                 });
         }
@@ -898,6 +1084,11 @@ namespace ifap
 
         if (texture_progress || needsContinuousUpdate())
             requestRedraw();
+        else if (!m_debug && m_overview.w && !m_dragOverview && !isExitRequested())
+        {
+            auto remaining = double(m_until) - double(Time::ms());
+            m_window.requestFrameIn(remaining > 200 ? (remaining - 200) / 1000 : 0.016);
+        }
         else if (!isExitRequested())
             warmGrid();
     }

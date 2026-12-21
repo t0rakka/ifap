@@ -12,7 +12,7 @@ Large images are decoded progressively; navigation stays responsive while upload
 
 - **Container-native browsing** — ZIP/ZIPX, RAR, **7z** (new), ISO, HBS, and comic-book packs; open archives in place via MANGO's mapper layer, including nested containers
 - Vulkan rendering with float16 processing target and HDR output transforms via MANGO
-- Bilinear and bicubic filtering, pan/zoom, optional alpha blending
+- Five resampling filters, a zoom navigator, grayscale alpha inspection and optional checkerboard compositing
 - Folder indexing with prefetch in the navigation direction
 - Broad image format support inherited from MANGO's decoders (see below)
 
@@ -35,9 +35,9 @@ image-only display and the previous workspace, independently of fullscreen.
   Tagging and trash shortcuts are disabled here and in image-only display.
 - **Grid** selects the tile under the pointer, including while scrolling.
   The last selection stays active when the pointer leaves the tiles.
-  Click or press Space to toggle its tag. Press V to open it in View.
-- **List** uses keyboard selection. Hold an arrow key or Page Up/Down to repeat. Click a filename to toggle its tag
-  without moving the selection or changing the preview.
+  Press Space to toggle its tag. Click the tile or press V to open it in View.
+- **List** previews the file selected by keyboard or by clicking a filename.
+  Click the preview to open it in View. Hold an arrow key or Page Up/Down to repeat.
   When scrolling would hide the selection, the nearest visible row becomes
   active. Space toggles the active tag and advances one row, stopping at the end.
 
@@ -66,16 +66,22 @@ On compact Mac keyboards use Ctrl+Fn+Delete for forward Delete.
 | Space | List toggles and advances. Grid toggles the selected tile. |
 | Ctrl + Delete | Move tagged local files to trash in Grid or List |
 | Enter | Toggle between the current workspace and image only |
-| Click a grid tile or list row | Toggle its tag |
-| Backspace (Mac Delete) | Return to Grid from View |
+| Click a grid tile or list preview | Open in View |
+| Click a list row | Select and preview the file |
+| Backspace (Mac Delete) | Return to the previous mode, marked with ←. In image-only mode, restore the hidden UI. |
 | Arrows, Home, End, Page Up/Down | Navigate List |
 | Wheel in Grid or List | Smooth scrolling in Grid, row scrolling in List |
 | `←` / `Q` | Previous image in View |
 | `→` / `W` | Next image |
 | Left drag in View | Pan |
-| Right drag / wheel | Zoom |
+| Right drag / wheel | Zoom / zoom around the pointer |
+| `0` / `Z` | Fit / 1:1 (one decoded texture pixel per physical display pixel) |
+| Click / drag in the navigator | Recenter / pan while zoomed in |
 | `1` / `2` / `3` | Nearest / bilinear / bicubic filter |
-| `B` | Toggle alpha blending |
+| `4` / `5` | Catmull-Rom / Lanczos 3 |
+| `A` | Show alpha as grayscale or return to color |
+| `B` | Toggle checkerboard compositing (on by default) or inspect RGB directly |
+| `P` | Cycle Auto, Straight and Premultiplied while compositing |
 | `F` / `F11` / double-click the image in View | Toggle fullscreen |
 | `Esc` | Quit from any mode |
 
@@ -162,8 +168,9 @@ These are the formats most relevant to iFap's HDR display path:
 `.gr8`, `.gr9`, `.mic`, `.hip`, `.pi9`, `.tip`, `.rip`, `.ice`
 
 The bundled IBM Plex Sans Regular font is distributed with
-[its license](data/fonts/OFL.txt). The font in `data/fonts/` and filter PNGs in
-`data/icons/` load directly from the checkout. To relocate both, configure
+[its license](data/fonts/OFL.txt). iFap loads fonts, icons and GLSL shaders from
+`data/fonts/`, `data/icons/` and `data/shaders/`. Restart iFap to recompile
+edited shaders. To relocate all assets together, configure
 with `-DIFAP_DATA_DIR=/path/to/data`.
 
 Future packaging work will use CMake to pack that directory into a Mango

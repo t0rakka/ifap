@@ -68,6 +68,7 @@ namespace ifap
         void interruptIdle();
         void warmGrid();
         bool m_enterDown = false;
+        bool m_backDown = false;
         bool m_deleteDown = false;
         bool m_spaceDown = false;
         Keycode m_listKey = KEYCODE_NONE;
@@ -76,8 +77,13 @@ namespace ifap
         void mode(Mode next, bool toggle = false);
         iris::Rect viewport() const;
 
-        TextureFilter m_texture_filter = TextureFilter::BILINEAR;
-        bool m_alpha_blend = true;
+        ViewOptions m_options;
+        iris::Rect m_overview {}, m_visible {};
+        u64 m_until = 0;
+        bool m_dragOverview = false;
+        int32x2 m_offset {0, 0};
+        void navigate(int x, int y);
+        void drawNavigator(const ImageDrawRequest& request);
 
         MouseCapture m_mouse_translate;
         MouseCapture m_mouse_scale;

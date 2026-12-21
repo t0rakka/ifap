@@ -362,7 +362,10 @@ namespace ifap
         try
         {
             ImageDecoder decoder(*data, task->name);
+            const auto header = decoder.header();
+            task->premultiplied = header.premultiplied || header.format.isPreMultiplied();
             task->details = decoder.inspect();
+            task->hasAlpha = header.alpha || task->details.alpha || task->premultiplied;
             auto ext = detectImageFormatExtension(*data);
             if (ext.empty())
                 ext = mango::toLower(filesystem::getExtension(task->name));

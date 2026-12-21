@@ -26,15 +26,18 @@ namespace ifap
         size_t visibleEnd() const;
         std::string notice;
         Mode returnMode = Mode::View;
+        Mode previous = Mode::Grid;
+        void show(Mode next);
         bool clean = false;
         int columns = 1;
         int rows = 1;
         int cellWidth = 0;
         int cellHeight = 0;
         iris::Rect area {};
+        iris::Rect preview {};
         iris::Rect tabs[3] {};
-        iris::Rect filters[3] {};
-        iris::Rect graphButton {};
+        iris::Rect filters[5] {};
+        iris::Rect graphButton {}, alphaButton {}, checkerButton {}, associationButton {}, fitButton {}, actualButton {};
         void drawFiles(iris::Widgets& ui, VkExtent2D extent, const ImageFileIndexer& files, PreviewState previewState);
         void selectUnderPointer();
         size_t lastRow() const;
@@ -50,22 +53,25 @@ namespace ifap
         void interruptIdle() { thumbnails.interrupt(); }
         bool warmGrid(VKRenderer& renderer, const TextureCache& cache) { return thumbnails.warm(renderer, cache, selected); }
         void switchTo(Mode next);
+        Mode backTarget() const { return clean ? returnMode : previous; }
         void point(int px, int py);
         void toggle();
         iris::Rect viewport(int width, int height, float dpi) const;
         bool trashTagged(TextureCache& cache);
         void scroll(int delta);
         void step(Keycode key);
-        void toggleTag(size_t index);
+        void toggleTag();
+        bool overPreview() const { return mode == Mode::List && preview.contains(x, y); }
         size_t hit() const;
         int tab() const;
         int filter() const;
+        Keycode control() const;
         bool overGraph() const { return visible() && mode == Mode::View && graphButton.contains(x, y); }
         bool visible() const { return !clean; }
         TextureHandle atlas() const { return mode == Mode::Grid ? thumbnails.texture() : 0; }
         bool prepare(VKRenderer& renderer, TextureCache& cache, float dpi);
         bool drawThumbnails(VKRenderer& renderer, const TextureCache& cache) { return thumbnails.draw(renderer, cache); }
         void draw(iris::Widgets& ui, VkExtent2D extent, const ImageFileIndexer& files,
-                  TextureFilter filter, const DecodeTask* current, PreviewState previewState, bool graphEnabled);
+                  const ViewOptions& options, float zoom, const DecodeTask* current, PreviewState previewState, bool graphEnabled);
     };
 }

@@ -16,7 +16,20 @@ namespace ifap
     {
         NEAREST,
         BILINEAR,
-        BICUBIC
+        BICUBIC,
+        CATMULL_ROM,
+        LANCZOS
+    };
+
+    enum class AlphaMode { Auto, Straight, Premultiplied };
+
+    struct ViewOptions
+    {
+        TextureFilter filter = TextureFilter::BILINEAR;
+        AlphaMode alpha = AlphaMode::Auto;
+        bool checker = true;
+        bool mask = false;
+        bool actualSize = false;
     };
 
     enum class PixelFormat
@@ -57,6 +70,11 @@ namespace ifap
         float32x2 translate;
         float32x2 scale;
 
+        bool showAlpha = false;
+        bool checker = false;
+        bool premultiplied = false;
+        bool hasAlpha = false;
+        float opacity = 1.0f;
         VkViewport viewport {};
         TextureFilter filter = TextureFilter::BILINEAR;
     };

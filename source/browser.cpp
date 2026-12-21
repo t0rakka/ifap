@@ -22,6 +22,15 @@ namespace ifap
 
     void Browser::switchTo(Mode next)
     {
+        const Mode from = clean ? returnMode : mode;
+        if (next != from)
+            previous = from;
+        show(next);
+    }
+
+    void Browser::show(Mode next)
+    {
+        preview = {};
         mode = next;
         clean = false;
         reveal = true;
@@ -32,11 +41,11 @@ namespace ifap
     void Browser::toggle()
     {
         if (clean)
-            switchTo(returnMode);
+            show(returnMode);
         else
         {
             returnMode = mode;
-            switchTo(Mode::View);
+            show(Mode::View);
             clean = true;
         }
     }
@@ -114,8 +123,9 @@ namespace ifap
         reveal = true;
     }
 
-    void Browser::toggleTag(size_t index)
+    void Browser::toggleTag()
     {
+        const size_t index = selected;
         if (mode == Mode::View || index >= count)
             return;
         notice.clear();
@@ -145,10 +155,23 @@ namespace ifap
         return -1;
     }
 
+    Keycode Browser::control() const
+    {
+        if (visible() && mode == Mode::View)
+        {
+            if (alphaButton.contains(x, y)) return KEYCODE_A;
+            if (checkerButton.contains(x, y)) return KEYCODE_B;
+            if (associationButton.contains(x, y)) return KEYCODE_P;
+            if (fitButton.contains(x, y)) return KEYCODE_0;
+            if (actualButton.contains(x, y)) return KEYCODE_Z;
+        }
+        return KEYCODE_NONE;
+    }
+
     int Browser::filter() const
     {
-        for (int i = 0; i < 3; ++i)
-            if (visible() && filters[i].contains(x, y))
+        for (int i = 0; i < 5; ++i)
+            if (visible() && mode == Mode::View && filters[i].contains(x, y))
                 return i;
         return -1;
     }
@@ -216,25 +239,24 @@ namespace ifap
         return fmt::format("{:.2f} MiB", bytes / 1048576.0);
     }
 
-    static void fileInfo(iris::Widgets& ui, int width, int height, const std::string& name, const DecodeTask* task)
+    static void fileInfo(iris::Widgets& ui, int width, int height, int y, const std::string& name, const DecodeTask* task)
     {
         auto px = [&](int n) { return ui.px(n); };
         const auto& c = ui.colors;
         const int left = px(14);
-        int y = px(345);
         auto line = [&](std::string_view text, iris::Color color, int points)
         {
-            if (y + px(22) <= height - px(42))
-                ui.caption({left, y, width - 2 * left, px(22)}, text, color, points);
-            y += px(22);
+            if (y + px(19) <= height - px(34))
+                ui.caption({left, y, width - 2 * left, px(19)}, text, color, points);
+            y += px(19);
         };
         auto field = [&](std::string_view label, std::string_view value)
         {
-            if (value.empty() || y + px(22) > height - px(42))
+            if (value.empty() || y + px(19) > height - px(34))
                 return;
-            ui.caption({left, y, px(67), px(22)}, label, c.muted, 12);
-            ui.caption({px(82), y, width - px(88), px(22)}, value, c.white, 12);
-            y += px(22);
+            ui.caption({left, y, px(67), px(19)}, label, c.muted, 12);
+            ui.caption({px(82), y, width - px(88), px(19)}, value, c.white, 12);
+            y += px(19);
         };
 
         line("FILE", c.muted, 11);
@@ -255,7 +277,7 @@ namespace ifap
         field("Chroma", info.chroma_subsampling);
         if (info.lossless != InspectTriState::Unknown)
             field("Lossless", info.lossless == InspectTriState::Yes ? "Yes" : "No");
-        y += px(10);
+        y += px(6);
         line("COLOR", c.muted, 11);
         field("Primaries", info.primaries);
         field("Transfer", info.transfer);
@@ -269,7 +291,7 @@ namespace ifap
     }
 
     void Browser::draw(iris::Widgets& ui, VkExtent2D extent, const ImageFileIndexer& files,
-                       TextureFilter filter, const DecodeTask* current, PreviewState previewState, bool graphEnabled)
+                       const ViewOptions& options, float zoom, const DecodeTask* current, PreviewState previewState, bool graphEnabled)
     {
         const int width = int(extent.width), height = int(extent.height);
         auto px = [&](int n) { return ui.px(n); };
@@ -281,24 +303,46 @@ namespace ifap
             canvas.preview({ 0, 0, width, height }, extent);
             const Rect image = viewport(width, height, scale);
             canvas.draw({ 0, 0, image.x, height }, c.panel);
-            ui.caption({px(14), px(66), image.x - px(24), px(22)}, "FILTER", c.muted, 11);
-            auto iconButton = [&](int y, int icon, const char* label, bool active)
+            ui.caption({px(14), px(56), image.x - px(24), px(22)}, "FILTER", c.muted, 11);
+            int top = px(82);
+            const int row = std::clamp((height - px(494)) / 6, px(30), px(40));
+            const int width = image.x - px(20);
+            const int half = (width - pad) / 2;
+            auto iconButton = [&](Rect r, int icon, const char* label, bool active)
             {
-                Rect r { px(10), px(y), image.x - px(20), px(52) };
                 canvas.draw(r, active ? c.yellow : ui.hot(r) ? c.hover : c.idle, std::max(1, px(1)));
-                if (r.w >= px(48))
-                    canvas.icon({r.x + pad, r.y + pad, px(42), px(42)}, icon);
-                ui.caption({r.x + px(56), r.y, r.w - px(60), r.h}, label, active ? c.ink : c.white);
+                const int inset = px(2);
+                const int size = r.h - 2 * inset;
+                if (r.w >= r.h)
+                    canvas.icon({r.x + inset, r.y + inset, size, size}, icon);
+                ui.caption({r.x + r.h + pad, r.y, r.w - r.h - pad, r.h}, label, active ? c.ink : c.white, 12);
                 return r;
             };
-            const char* names[] = { "Nearest", "Bilinear", "Bicubic" };
-            for (int i = 0; i < 3; ++i)
-                filters[i] = iconButton(96 + i * 58, i, names[i], int(filter) == i);
-            graphButton = iconButton(278, 3, "Usage graph", graphEnabled);
+            const char* names[] = { "Nearest", "Bilinear", "Bicubic", "Catmull-Rom", "Lanczos 3" };
+            for (int i = 0; i < 5; ++i, top += row)
+                filters[i] = iconButton({px(10), top, width, row - px(3)}, i, names[i], int(options.filter) == i);
+
+            alphaButton = iconButton({px(10), top, half, px(29)},
+                                     options.mask ? 6 : 7, options.mask ? "Alpha" : "Color", false);
+            checkerButton = {px(10) + half + pad, top, half, px(29)};
+            ui.button(checkerButton, "Checker", options.checker && !options.mask, !options.mask, 12);
+            top += px(32);
+            associationButton = {px(10), top, width, px(26)};
+            bool premul = current && current->header_ready.load() && current->premultiplied;
+            const char* label = options.alpha == AlphaMode::Auto ? (premul ? "Auto (premultiplied)" : "Auto (straight)") :
+                                options.alpha == AlphaMode::Straight ? "Straight" : "Premultiplied";
+            ui.button(associationButton, label, false, options.checker && !options.mask, 12);
+            top += px(29);
+            fitButton = {px(10), top, half, px(26)};
+            actualButton = {px(10) + half + pad, top, half, px(26)};
+            ui.button(fitButton, "Fit", false, true, 12);
+            ui.button(actualButton, "1:1", options.actualSize, true, 12);
+            top += px(29);
+            graphButton = iconButton({px(10), top, width, row - px(3)}, 5, "Usage graph", graphEnabled);
             if (selected < count)
-                fileInfo(ui, image.x, height, files[selected], current);
+                fileInfo(ui, image.x, height, top + row + pad, files[selected], current);
             if (height > px(410))
-                ui.caption({px(14), height - px(40), image.x - px(20), px(28)}, "Enter   Hide UI", c.muted, 12);
+                ui.caption({px(14), height - px(32), image.x - px(20), px(28)}, "Enter   Hide UI", c.muted, 12);
         }
         else
         {
@@ -312,17 +356,23 @@ namespace ifap
         canvas.draw({ 0, 0, width, px(52) }, c.panel);
         canvas.draw({ px(15), px(16), px(4), px(20) }, c.yellow);
         ui.label(px(27), px(26), "iFap", c.white, 19);
-        const char* labels[] = { "View", mode == Mode::View && width >= px(352) ? "← Grid" : "Grid", "List" };
+        const char* labels[] = { "View", "Grid", "List" };
+        const char* backLabels[] = { "← View", "← Grid", "← List" };
+        const int back = int(backTarget());
         const int tabWidth = std::max(0, std::min(px(86), (width - px(94)) / 3));
         for (int i = 0; i < 3; ++i)
         {
             tabs[i] = { px(82) + tabWidth * i, px(11), tabWidth - px(3), px(30) };
             if (tabWidth >= px(37))
-                ui.button(tabs[i], labels[i], int(mode) == i);
+                ui.button(tabs[i], i == back && tabWidth >= px(60) ? backLabels[i] : labels[i], int(mode) == i);
         }
         std::string summary = fmt::format("{} images    {} tagged", count, tags.size());
         if (mode == Mode::View)
-            summary += "     ·     Backspace   Return to Grid";
+        {
+            if (zoom > 0)
+                summary += fmt::format("     ·     {:.1f}%", zoom * 100);
+            summary += fmt::format("     ·     Backspace   Return to {}", labels[back]);
+        }
         else if (!notice.empty())
             summary += "     ·     " + notice;
         else if (!tags.empty() && mode != Mode::View)
@@ -387,10 +437,11 @@ namespace ifap
             const int top = area.y + int((area.h - thumb) * (grid ? gridRow : double(firstRow)) / lastRow());
             canvas.draw({ area.x + area.w + px(4), top, px(4), thumb }, c.muted);
         }
+        preview = {};
         if (!grid && count)
         {
             const int left = area.x + area.w + px(20);
-            Rect preview { left, area.y, width - left - px(14), area.h - px(36) };
+            preview = { left, area.y, width - left - px(14), area.h - px(36) };
             if (previewState == PreviewState::Ready)
                 canvas.preview(preview, extent);
             else if (previewState != PreviewState::Pending)
@@ -400,8 +451,8 @@ namespace ifap
         }
         canvas.draw({0, height - px(32), width, px(32)}, c.panel);
         ui.caption({px(16), height - px(32), width - px(32), px(32)},
-                   grid ? "Point   Select     ·     Click or Space   Toggle tag     ·     Enter   Image only     ·     V   View     ·     L   List"
-                        : "↑ ↓   Select     ·     Click   Toggle tag     ·     Space   Tag and advance     ·     Enter   Image only     ·     G   Grid",
+                   grid ? "Point   Select     ·     Click   View     ·     Space   Toggle tag     ·     Enter   Image only     ·     V   View     ·     L   List"
+                        : "↑ ↓ or click   Select     ·     Click preview   View     ·     Space   Tag and advance     ·     Enter   Image only     ·     G   Grid",
                    c.muted, 12);
     }
 }
