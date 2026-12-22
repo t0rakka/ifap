@@ -18,6 +18,52 @@ namespace ifap
     {
         constexpr int kPanelMargin = 12;
 
+        struct GraphLayout
+        {
+            int panel_x = 0;
+            int panel_y = 0;
+            int panel_w = 0;
+            int panel_h = 0;
+            int legend_h = 0;
+            int pad = 0;
+            int row = 0;
+            int square = 0;
+        };
+
+        int scaled(float dpi, int units)
+        {
+            return std::max(1, int(std::lround(float(units) * std::max(dpi, 0.5f))));
+        }
+
+        // drawSolidRect y grows upward. view is top-left, matching the image viewport.
+        GraphLayout graphLayout(iris::Rect view, int window_width, int window_height, float dpi)
+        {
+            GraphLayout layout;
+            layout.pad = scaled(dpi, 8);
+            layout.row = scaled(dpi, 18);
+            layout.square = scaled(dpi, 10);
+            layout.legend_h = layout.pad + 3 * layout.row + layout.pad / 2;
+
+            const int margin = kPanelMargin;
+            const int view_right = view.x + view.w;
+            const int view_floor = window_height - (view.y + view.h);
+            const int view_ceil = window_height - view.y;
+            const int avail_w = std::max(1, view.w - 2 * margin);
+            const int avail_h = std::max(1, view.h - 2 * margin);
+
+            layout.panel_w = std::min(avail_w, std::max(96, window_width / 3));
+            layout.panel_h = std::min(avail_h, std::max(96, window_height / 3));
+            if (layout.panel_h < layout.legend_h + 24)
+                layout.legend_h = std::max(layout.row, layout.panel_h / 2);
+
+            layout.panel_x = std::max(view.x, view_right - margin - layout.panel_w);
+            layout.panel_y = view_ceil - margin - layout.panel_h;
+            const int min_floor = view_floor + margin;
+            if (layout.panel_y < min_floor)
+                layout.panel_y = min_floor;
+            return layout;
+        }
+
         void pushHistorySample(std::deque<float>& history, float value)
         {
             history.push_back(value);
@@ -138,29 +184,62 @@ namespace ifap
         pushHistorySample(m_gpu, std::clamp(gpuUtilization(), 0.0f, 1.0f));
     }
 
-    void WorkerUtilizationOverlay::draw(VKRenderer& renderer, int window_width, int window_height) const
+    void WorkerUtilizationOverlay::draw(VKRenderer& renderer, iris::Rect view, int window_width, int window_height, float dpi) const
     {
-        if (window_width < 1 || window_height < 1)
+        if (window_width < 1 || window_height < 1 || view.w < 1 || view.h < 1)
         {
             return;
         }
 
-        const int panel_w = std::max(96, window_width / 3);
-        const int panel_h = std::max(96, window_height / 3);
-        const int panel_x = std::max(0, window_width - kPanelMargin - panel_w);
-        const int panel_y = std::max(0, window_height - kPanelMargin - panel_h);
+        const GraphLayout layout = graphLayout(view, window_width, window_height, dpi);
+        const int panel_x = layout.panel_x;
+        const int panel_y = layout.panel_y;
+        const int panel_w = layout.panel_w;
+        const int panel_h = layout.panel_h;
 
         // drawSolidRect maps pixel y opposite to screen y within the panel: panel_y is
         // the visual floor, larger y is toward the ceiling.
         renderer.drawSolidRect(panel_x, panel_y, panel_w, panel_h, 0.0f, 0.0f, 0.0f, 0.65f);
 
+        const int plot_h = std::max(1, panel_h - layout.legend_h);
         // Draw order: GPU under, CPU mid, TP on top (most familiar series).
-        plotSeries(renderer, m_gpu, panel_x, panel_y, panel_w, panel_h,
+        plotSeries(renderer, m_gpu, panel_x, panel_y, panel_w, plot_h,
             1.00f, 0.45f, 0.15f, 0.22f, 2); // orange — adapter GPU
-        plotSeries(renderer, m_cpu, panel_x, panel_y, panel_w, panel_h,
+        plotSeries(renderer, m_cpu, panel_x, panel_y, panel_w, plot_h,
             0.35f, 0.70f, 1.00f, 0.20f, 2); // blue — process CPU
-        plotSeries(renderer, m_tp, panel_x, panel_y, panel_w, panel_h,
+        plotSeries(renderer, m_tp, panel_x, panel_y, panel_w, plot_h,
             0.30f, 1.00f, 0.50f, 0.18f, 2); // green — thread pool
+
+        const int panel_top = window_height - (panel_y + panel_h);
+        const float colors[3][3] = {
+            { 0.35f, 0.70f, 1.00f },
+            { 1.00f, 0.45f, 0.15f },
+            { 0.30f, 1.00f, 0.50f },
+        };
+        for (int i = 0; i < 3; ++i)
+        {
+            const int row_top = panel_top + layout.pad + i * layout.row;
+            const int square_top = row_top + (layout.row - layout.square) / 2;
+            const int square_y = window_height - square_top - layout.square;
+            renderer.drawSolidRect(panel_x + layout.pad, square_y, layout.square, layout.square,
+                colors[i][0], colors[i][1], colors[i][2], 1.0f);
+        }
+    }
+
+    void WorkerUtilizationOverlay::drawLegend(iris::Widgets& ui, iris::Rect view, int window_width, int window_height, float dpi) const
+    {
+        if (window_width < 1 || window_height < 1 || view.w < 1 || view.h < 1)
+            return;
+
+        const GraphLayout layout = graphLayout(view, window_width, window_height, dpi);
+        const int panel_top = window_height - (layout.panel_y + layout.panel_h);
+        const char* labels[] = { "CPU", "GPU", "Thread pool" };
+        const int text_x = layout.panel_x + layout.pad + layout.square + layout.pad;
+        for (int i = 0; i < 3; ++i)
+        {
+            const int center = panel_top + layout.pad + i * layout.row + layout.row / 2;
+            ui.label(text_x, center, labels[i], ui.colors.white, 12);
+        }
     }
 
 } // namespace ifap

@@ -22,7 +22,8 @@ namespace ifap
 
         void reset();
         void tick();
-        void draw(VKRenderer& renderer, int window_width, int window_height) const;
+        void draw(VKRenderer& renderer, iris::Rect view, int window_width, int window_height, float dpi) const;
+        void drawLegend(iris::Widgets& ui, iris::Rect view, int window_width, int window_height, float dpi) const;
 
     private:
         bool m_primed = false;

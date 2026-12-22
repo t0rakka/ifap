@@ -1025,18 +1025,25 @@ namespace ifap
             }
         }
 
-        if (frame_active && m_debug && m_browser.mode == Mode::View)
+        const auto view = viewport();
+        const bool usage = m_debug && m_browser.mode == Mode::View;
+        if (frame_active && usage)
         {
-            m_debug_overlay.draw(m_renderer, m_renderer.swapchainWidth(), m_renderer.swapchainHeight());
+            m_debug_overlay.draw(m_renderer, view, m_renderer.swapchainWidth(), m_renderer.swapchainHeight(),
+                                 m_window.getContentScale());
         }
 
-        if (frame_active && m_browser.visible())
+        if (frame_active && (m_browser.visible() || usage))
         {
             m_renderer.endFrame(m_browser.atlas(), m_browser.x, m_browser.y,
                 [&](iris::Widgets& ui, VkExtent2D extent)
                 {
-                    m_browser.draw(ui, extent, files, m_options, zoom, m_current_task.get(),
-                                   preview, m_debug, hdr);
+                    if (m_browser.visible())
+                        m_browser.draw(ui, extent, files, m_options, zoom, m_current_task.get(),
+                                       preview, m_debug, hdr);
+                    if (usage)
+                        m_debug_overlay.drawLegend(ui, view, int(extent.width), int(extent.height),
+                                                   m_window.getContentScale());
                 });
         }
         else
