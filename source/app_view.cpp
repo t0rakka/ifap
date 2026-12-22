@@ -362,8 +362,8 @@ namespace ifap
             m_debug_overlay.tick();
             m_debug_next_sample_ms = now + 1000 / WorkerUtilizationOverlay::kSampleHz;
         }
-        // Avoid measuring the load of a continuous redraw loop on an idle image.
-        m_window.requestFrameIn(double(m_debug_next_sample_ms - now) / 1000.0);
+        // Debug mode keeps presenting so the HUD can show the unrestricted frame rate.
+        requestRedraw();
     }
 
     bool AppView::isContentDisplayed() const
@@ -1029,6 +1029,7 @@ namespace ifap
         const bool usage = m_debug && m_browser.mode == Mode::View;
         if (frame_active && usage)
         {
+            m_debug_overlay.noteFrame(mango::Time::us());
             m_debug_overlay.draw(m_renderer, view, m_renderer.swapchainWidth(), m_renderer.swapchainHeight(),
                                  m_window.getContentScale());
         }

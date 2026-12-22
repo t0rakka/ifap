@@ -7,6 +7,7 @@
 #include "render/vk/vk_renderer.hpp"
 
 #include <deque>
+#include <vector>
 
 namespace ifap
 {
@@ -22,6 +23,7 @@ namespace ifap
 
         void reset();
         void tick();
+        void noteFrame(u64 now_us);
         void draw(VKRenderer& renderer, iris::Rect view, int window_width, int window_height, float dpi) const;
         void drawLegend(iris::Widgets& ui, iris::Rect view, int window_width, int window_height, float dpi) const;
 
@@ -30,6 +32,9 @@ namespace ifap
         std::deque<float> m_tp;
         std::deque<float> m_cpu;
         std::deque<float> m_gpu;
+        std::vector<float> m_worker;
+        u64 m_last_frame_us = 0;
+        u64 m_frame_us = 0;
     };
 
 } // namespace ifap

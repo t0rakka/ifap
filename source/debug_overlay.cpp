@@ -5,6 +5,7 @@
 #include "debug_overlay.hpp"
 
 #include <mango/core/system.hpp>
+#include <mango/core/string.hpp>
 #include <mango/core/thread.hpp>
 
 #include <algorithm>
@@ -28,6 +29,17 @@ namespace ifap
             int pad = 0;
             int row = 0;
             int square = 0;
+            int line = 2;
+            int worker_cols = 0;
+            int worker_rows = 0;
+            int worker_cell = 0;
+            int worker_gap = 0;
+            int worker_x = 0;
+            int worker_top = 0;
+            int worker_w = 0;
+            int worker_h = 0;
+            int frame_top = 0;
+            int header_h = 0;
         };
 
         int scaled(float dpi, int units)
@@ -35,14 +47,47 @@ namespace ifap
             return std::max(1, int(std::lround(float(units) * std::max(dpi, 0.5f))));
         }
 
+        void chooseWorkerGrid(int count, int max_rows, int& cols, int& rows)
+        {
+            cols = 0;
+            rows = 0;
+            if (count <= 0)
+                return;
+
+            // Common pools stay in one top-right column while that column fits.
+            if (count <= 8 && count <= max_rows)
+            {
+                cols = 1;
+                rows = count;
+                return;
+            }
+
+            // Wider than tall. 24 workers land on 8 x 3.
+            rows = std::max(1, int(std::lround(std::sqrt(double(count) / 2.0))));
+            cols = (count + rows - 1) / rows;
+            if (cols < rows)
+            {
+                std::swap(cols, rows);
+                rows = (count + cols - 1) / cols;
+            }
+            while (rows > max_rows && cols < count)
+            {
+                ++cols;
+                rows = (count + cols - 1) / cols;
+            }
+        }
+
         // drawSolidRect y grows upward. view is top-left, matching the image viewport.
-        GraphLayout graphLayout(iris::Rect view, int window_width, int window_height, float dpi)
+        GraphLayout graphLayout(iris::Rect view, int window_width, int window_height, float dpi, int workers)
         {
             GraphLayout layout;
             layout.pad = scaled(dpi, 8);
             layout.row = scaled(dpi, 18);
             layout.square = scaled(dpi, 10);
-            layout.legend_h = layout.pad + 3 * layout.row + layout.pad / 2;
+            layout.line = std::max(2, int(std::lround(1.5f * std::max(dpi, 0.5f))));
+            layout.worker_cell = scaled(dpi, 8);
+            layout.worker_gap = 0;
+            const int frame_row = scaled(dpi, 22);
 
             const int margin = kPanelMargin;
             const int view_right = view.x + view.w;
@@ -51,17 +96,59 @@ namespace ifap
             const int avail_w = std::max(1, view.w - 2 * margin);
             const int avail_h = std::max(1, view.h - 2 * margin);
 
-            layout.panel_w = std::min(avail_w, std::max(96, window_width / 3));
+            layout.panel_w = std::min(avail_w, std::max(scaled(dpi, 390), window_width / 3));
             layout.panel_h = std::min(avail_h, std::max(96, window_height / 3));
-            if (layout.panel_h < layout.legend_h + 24)
-                layout.legend_h = std::max(layout.row, layout.panel_h / 2);
-
             layout.panel_x = std::max(view.x, view_right - margin - layout.panel_w);
             layout.panel_y = view_ceil - margin - layout.panel_h;
             const int min_floor = view_floor + margin;
             if (layout.panel_y < min_floor)
+            {
+                layout.panel_h = std::max(1, layout.panel_h - (min_floor - layout.panel_y));
                 layout.panel_y = min_floor;
+            }
+
+            const int inner_w = std::max(1, layout.panel_w - 2 * layout.pad);
+            const int legend_h = layout.pad + 3 * layout.row;
+            int max_worker_rows = std::max(1, (layout.panel_h / 3) /
+                (layout.worker_cell + layout.worker_gap));
+            chooseWorkerGrid(workers, max_worker_rows, layout.worker_cols, layout.worker_rows);
+
+            auto grid_extent = [&](int count, int cell, int gap)
+            {
+                return count > 0 ? count * cell + (count - 1) * gap : 0;
+            };
+
+            layout.worker_w = grid_extent(layout.worker_cols, layout.worker_cell, layout.worker_gap);
+            layout.worker_h = grid_extent(layout.worker_rows, layout.worker_cell, layout.worker_gap);
+            const int legend_text_w = scaled(dpi, 110);
+            while (layout.worker_cell > 3 &&
+                   (layout.worker_w > std::max(1, inner_w - legend_text_w) ||
+                    layout.worker_h > std::max(1, layout.panel_h / 3)))
+            {
+                --layout.worker_cell;
+                layout.worker_w = grid_extent(layout.worker_cols, layout.worker_cell, layout.worker_gap);
+                layout.worker_h = grid_extent(layout.worker_rows, layout.worker_cell, layout.worker_gap);
+            }
+
+            const int panel_top = window_height - (layout.panel_y + layout.panel_h);
+            layout.worker_x = layout.panel_x + layout.panel_w - layout.pad - layout.worker_w;
+            layout.worker_top = panel_top + layout.pad;
+            layout.frame_top = panel_top + legend_h;
+            const int left_h = legend_h + frame_row + layout.pad;
+            const int right_h = layout.pad + layout.worker_h + layout.pad;
+            layout.header_h = std::max(left_h, right_h);
+            layout.legend_h = layout.header_h;
+            if (layout.panel_h < layout.legend_h + 24)
+                layout.legend_h = std::max(layout.row, layout.panel_h / 2);
             return layout;
+        }
+
+        void drawOutline(VKRenderer& renderer, int x, int y, int w, int h, int line)
+        {
+            renderer.drawSolidRect(x - line, y - line, w + 2 * line, line, 1.0f, 1.0f, 1.0f, 0.92f);
+            renderer.drawSolidRect(x - line, y + h, w + 2 * line, line, 1.0f, 1.0f, 1.0f, 0.92f);
+            renderer.drawSolidRect(x - line, y, line, h, 1.0f, 1.0f, 1.0f, 0.92f);
+            renderer.drawSolidRect(x + w, y, line, h, 1.0f, 1.0f, 1.0f, 0.92f);
         }
 
         void pushHistorySample(std::deque<float>& history, float value)
@@ -159,6 +246,9 @@ namespace ifap
         m_tp.clear();
         m_cpu.clear();
         m_gpu.clear();
+        m_worker.clear();
+        m_last_frame_us = 0;
+        m_frame_us = 0;
     }
 
     void WorkerUtilizationOverlay::tick()
@@ -170,18 +260,26 @@ namespace ifap
             pool.utilization();
             processCpuUtilization();
             gpuUtilization();
+            m_worker.assign(size_t(std::max(0, pool.size())), 0.0f);
             m_primed = true;
             return;
         }
 
-        const std::vector<float> util = pool.utilization();
+        m_worker = pool.utilization();
         float tp = 0.0f;
-        if (!util.empty())
-            tp = *std::max_element(util.begin(), util.end());
+        if (!m_worker.empty())
+            tp = *std::max_element(m_worker.begin(), m_worker.end());
 
         pushHistorySample(m_tp, std::clamp(tp, 0.0f, 1.0f));
         pushHistorySample(m_cpu, std::clamp(processCpuUtilization(), 0.0f, 1.0f));
         pushHistorySample(m_gpu, std::clamp(gpuUtilization(), 0.0f, 1.0f));
+    }
+
+    void WorkerUtilizationOverlay::noteFrame(u64 now_us)
+    {
+        if (m_last_frame_us && now_us > m_last_frame_us)
+            m_frame_us = now_us - m_last_frame_us;
+        m_last_frame_us = now_us;
     }
 
     void WorkerUtilizationOverlay::draw(VKRenderer& renderer, iris::Rect view, int window_width, int window_height, float dpi) const
@@ -191,7 +289,7 @@ namespace ifap
             return;
         }
 
-        const GraphLayout layout = graphLayout(view, window_width, window_height, dpi);
+        const GraphLayout layout = graphLayout(view, window_width, window_height, dpi, int(m_worker.size()));
         const int panel_x = layout.panel_x;
         const int panel_y = layout.panel_y;
         const int panel_w = layout.panel_w;
@@ -200,6 +298,23 @@ namespace ifap
         // drawSolidRect maps pixel y opposite to screen y within the panel: panel_y is
         // the visual floor, larger y is toward the ceiling.
         renderer.drawSolidRect(panel_x, panel_y, panel_w, panel_h, 0.0f, 0.0f, 0.0f, 0.65f);
+        drawOutline(renderer, panel_x, panel_y, panel_w, panel_h, layout.line);
+
+        if (layout.worker_cols > 0 && layout.worker_cell > 0)
+        {
+            for (int i = 0; i < int(m_worker.size()); ++i)
+            {
+                const int col = i % layout.worker_cols;
+                const int row = i / layout.worker_cols;
+                const int cell_x = layout.worker_x + col * (layout.worker_cell + layout.worker_gap);
+                const int cell_top = layout.worker_top + row * (layout.worker_cell + layout.worker_gap);
+                const int cell_y = window_height - cell_top - layout.worker_cell;
+                const float busy = std::clamp(m_worker[size_t(i)], 0.0f, 1.0f);
+                const float lit = std::sqrt(busy);
+                renderer.drawSolidRect(cell_x, cell_y, layout.worker_cell, layout.worker_cell,
+                    0.10f * lit, 2.05f * lit, 0.22f * lit, 1.0f);
+            }
+        }
 
         const int plot_h = std::max(1, panel_h - layout.legend_h);
         // Draw order: GPU under, CPU mid, TP on top (most familiar series).
@@ -231,15 +346,24 @@ namespace ifap
         if (window_width < 1 || window_height < 1 || view.w < 1 || view.h < 1)
             return;
 
-        const GraphLayout layout = graphLayout(view, window_width, window_height, dpi);
+        const GraphLayout layout = graphLayout(view, window_width, window_height, dpi, int(m_worker.size()));
         const int panel_top = window_height - (layout.panel_y + layout.panel_h);
         const char* labels[] = { "CPU", "GPU", "Thread pool" };
         const int text_x = layout.panel_x + layout.pad + layout.square + layout.pad;
         for (int i = 0; i < 3; ++i)
         {
             const int center = panel_top + layout.pad + i * layout.row + layout.row / 2;
-            ui.label(text_x, center, labels[i], ui.colors.white, 12);
+            ui.label(text_x, center, labels[i], ui.colors.white, 13);
         }
+
+        std::string frame = "current frametime: --";
+        if (m_frame_us > 0)
+        {
+            const double ms = double(m_frame_us) / 1000.0;
+            frame = fmt::format("current frametime: {:.1f} ms ({:.1f} fps)", ms, 1000.0 / ms);
+        }
+        const int frame_row = std::max(1, int(std::lround(22.0f * std::max(dpi, 0.5f))));
+        ui.label(layout.panel_x + layout.pad, layout.frame_top + frame_row / 2, frame, ui.colors.white, 15);
     }
 
 } // namespace ifap

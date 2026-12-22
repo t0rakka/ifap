@@ -29,9 +29,13 @@ image-only display and the previous workspace, independently of fullscreen.
 - **View** shows filters and file details. Mango supplies the format, pixel
   dimensions, encoding, color information and EXIF/ICC presence where available.
   **Usage graph** toggles a 30-second history of peak thread-pool worker
-  usage (green), process CPU (blue) and GPU (orange). It stays visible in
-  image-only mode. Sampling starts fresh when enabled and stops when disabled.
-  Use `--debug` to start with the graph enabled.
+  usage (green), process CPU (blue) and GPU (orange). The same HUD shows
+  one cell per pool worker, black when idle and brighter green as that
+  worker's busy fraction rises, plus the current frame time. While the
+  graph is on, the viewer redraws every frame so the frame time is the
+  unrestricted rate. It stays visible in image-only mode. Sampling starts
+  fresh when enabled and stops when disabled. Use `--debug` to start with
+  the graph enabled.
   Tagging and trash shortcuts are disabled here and in image-only display.
 - **Grid** lets you select a tile with the arrow keys or the pointer.
   The keyboard selection stays active until you move the pointer over

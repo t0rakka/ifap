@@ -48,7 +48,7 @@ namespace ifap
                     args.sdr = true;
                 });
 
-            commands.flag("--debug", "show TP / process-CPU / GPU utilization overlay",
+            commands.flag("--debug", "show worker, frame-time, and utilization HUD",
                 [&]()
                 {
                     args.debug = true;
