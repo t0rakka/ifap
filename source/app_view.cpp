@@ -1071,6 +1071,14 @@ namespace ifap
                     if (m_browser.visible())
                         m_browser.draw(ui, extent, files, m_options, zoom, m_current_task.get(),
                                        preview, m_debug, hdr);
+                    else if (usage)
+                    {
+                        // Image-only mode skips the browser chrome, which normally
+                        // copies the scene into the UI target. Without that copy the
+                        // overlay starts from its opaque clear, so the image and the
+                        // graph drawn under the legend disappear.
+                        ui.canvas.preview({ 0, 0, int(extent.width), int(extent.height) }, extent);
+                    }
                     if (usage)
                         m_debug_overlay.drawLegend(ui, view, int(extent.width), int(extent.height),
                                                    m_window.getContentScale());
