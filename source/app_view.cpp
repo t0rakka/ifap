@@ -886,13 +886,19 @@ namespace ifap
         m_awaiting_display = false;
         m_nav_pending = false;
         requestRedraw();
-        if (index != -1u)
+        const bool folder = directory || name.back() == '/' || name.back() == '\\' ||
+            filesystem::Mapper::isCustomMapper(name);
+        if (folder || index == -1u)
+            mode(Mode::Grid);
+        else
         {
+            // mode(View) copies m_current_index into the selection while already viewing.
+            if (m_browser.mode != Mode::View)
+                mode(Mode::View);
+            m_browser.selected = index;
             commitNavigation(index);
             m_window.dispatchFrame();
         }
-        else
-            mode(Mode::Grid);
     }
 
     void AppView::onResize(int width, int height)
