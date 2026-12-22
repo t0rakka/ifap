@@ -251,7 +251,6 @@ namespace ifap
             TextureHandle texture;
             u64 upload;
             int flags;
-            float gain;
             bool operator==(const HistogramKey&) const = default;
         };
         HistogramKey m_histogramKey {};
@@ -1928,7 +1927,7 @@ namespace ifap
         const bool histogram = !atlas && request.histogram.width > 0 && request.histogram.height > 0;
         if (!atlas)
         {
-            HistogramKey key {request.texture, texture->last_upload_value, push.flags & (7 | 32), push.gain};
+            HistogramKey key {request.texture, texture->last_upload_value, push.flags & (7 | 32)};
             if (histogram && key != m_histogramKey)
             {
                 beginCommandBufferRecording();

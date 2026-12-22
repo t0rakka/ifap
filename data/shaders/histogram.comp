@@ -42,7 +42,9 @@ void main()
         }
         else
         {
-            vec3 rgb = c.rgb * pc.gain;
+            // Bin the source itself. Exposure is a display remap, so a gain
+            // change must not requantize every sample into a new set of bins.
+            vec3 rgb = c.rgb;
             uvec3 bin;
             if (hdr)
             {
