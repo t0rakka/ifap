@@ -55,5 +55,23 @@ find_package(mango REQUIRED)
 find_package(iris 0.1 CONFIG REQUIRED)
 target_link_libraries(ifap PRIVATE mango::mango iris::iris)
 
+# Hand-off zip for Windows drops: exe, runtime DLLs, and packed assets.
+# mango-compress must be on PATH. Each run replaces build/zip and build/ifap.zip.
+if(WIN32)
+    add_custom_target(zip
+        COMMAND ${CMAKE_COMMAND}
+            -DIFAP_EXE=$<TARGET_FILE:ifap>
+            -DIFAP_BUILD_DIR=$<TARGET_FILE_DIR:ifap>
+            -DIFAP_DATA_DIR=${CMAKE_CURRENT_SOURCE_DIR}/data
+            -DIFAP_STAGE_DIR=${CMAKE_CURRENT_BINARY_DIR}/zip
+            -DIFAP_ZIP_FILE=${CMAKE_CURRENT_BINARY_DIR}/ifap.zip
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/zip_windows.cmake
+        DEPENDS ifap
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        COMMENT "Creating ifap.zip"
+        VERBATIM
+    )
+endif()
+
 message(STATUS "Compiler: ${CMAKE_CXX_COMPILER_ID}")
 message(STATUS "Build: ${CMAKE_BUILD_TYPE}")
