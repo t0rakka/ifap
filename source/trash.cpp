@@ -100,8 +100,11 @@ namespace ifap
         if (!ec && fs::is_directory(root, ec))
         {
             for (size_t index : tags)
-                if (trashLocal(root, files[index]))
+            {
+                auto source = files.source(index);
+                if (source.path && !source.archived && trashLocal(root, source.name))
                     removed.insert(index);
+            }
         }
         const size_t failed = tags.size() - removed.size();
         notice = fmt::format("{} moved to trash", removed.size());

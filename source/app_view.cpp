@@ -80,7 +80,7 @@ namespace ifap
     {
         const ImageFileIndexer& files = m_texture_cache;
         if (m_browser.mode == Mode::Grid || files.isRunning() || m_awaiting_display || m_nav_pending ||
-            m_nav_was_held || m_listKey != KEYCODE_NONE || m_mouse_translate.enable ||
+            m_nav_was_held || m_browserKey != KEYCODE_NONE || m_mouse_translate.enable ||
             m_mouse_scale.enable || m_texture_cache.activeDecodeCount())
             return;
 
@@ -200,20 +200,20 @@ namespace ifap
         m_dragOverview = false;
     }
 
-    float32x2 AppView::computeAspect() const
+    float32x2 AppView::computeAspect(int width, int height) const
     {
         const auto view = viewport();
         int32x2 window_size(view.w, view.h);
         window_size.x = std::max(1, window_size.x);
         window_size.y = std::max(1, window_size.y);
 
-        auto display = m_texture_cache.findDisplayTask(m_current_index, m_nav_direction);
-        if (!display)
-            display = m_current_task;
-
-        int32x2 image_size;
-        image_size.x = std::max(1, display ? display->texture.sample_width : 1);
-        image_size.y = std::max(1, display ? display->texture.sample_height : 1);
+        if (!width || !height)
+        {
+            auto image = displayImage();
+            width = image.width;
+            height = image.height;
+        }
+        int32x2 image_size(std::max(1, width), std::max(1, height));
 
         float32x2 aspect;
         aspect.x = float(window_size.x) / float(image_size.x);
@@ -262,14 +262,23 @@ namespace ifap
         return std::clamp(m_scale * std::exp2(exponent), std::min(m_scale, 0.3f), 65536.0f);
     }
 
-    ImageDrawRequest AppView::makeDrawRequest() const
+    ImageDrawRequest AppView::displayImage() const
     {
-        float32x2 aspect = computeAspect();
-        float32x2 scale = aspect * computeScale();
-        float32x2 translate = m_translate + computeTranslate() / scale;
-
         ImageDrawRequest request;
         auto display = m_texture_cache.findDisplayTask(m_current_index, m_nav_direction);
+        request.showAlpha = m_options.mask;
+        request.checker = m_options.checker;
+        const ImageFileIndexer& files = m_texture_cache;
+        size_t count = files.size();
+        if (m_current_index < count)
+        {
+            size_t limit = count;
+            if (display && display->gpu_texture_ready && display->index < count)
+                limit = m_nav_direction < 0 ? (display->index + count - m_current_index) % count
+                                            : (m_current_index + count - display->index) % count;
+            if (limit && m_browser.thumbnail(m_current_index, request, m_nav_direction, limit))
+                return request;
+        }
         if (!display)
             display = m_current_task;
         if (display)
@@ -278,24 +287,30 @@ namespace ifap
             request.texture = texture.handle;
             request.width = texture.sample_width;
             request.height = texture.sample_height;
-            request.showAlpha = m_options.mask;
-            request.checker = m_options.checker;
             bool ready = display->header_ready.load();
             request.hasAlpha = (ready && display->hasAlpha) || m_options.alpha == AlphaMode::Straight;
             request.premultiplied = m_options.alpha == AlphaMode::Premultiplied ||
                 (m_options.alpha == AlphaMode::Auto && ready && display->premultiplied);
-            if (m_options.actualSize && request.width && request.height)
-            {
-                const auto view = viewport();
-                scale = float32x2(float(request.width) / std::max(view.w, 1),
-                                  float(request.height) / std::max(view.h, 1));
-                // Align texel boundaries even for odd-sized viewports.
-                float32x2 size(float(request.width), float(request.height));
-                float32x2 offset = (float32x2(float(view.w), float(view.h)) - size + translate * size) * 0.5f;
-                translate += (round(offset) - offset) * 2.0f / size;
-            }
             request.linear = texture.linear;
             request.needs_tonemap = texture.needs_tonemap;
+        }
+        return request;
+    }
+
+    ImageDrawRequest AppView::makeDrawRequest() const
+    {
+        auto request = displayImage();
+        float32x2 scale = computeAspect(request.width, request.height) * computeScale();
+        float32x2 translate = m_translate + computeTranslate() / scale;
+        if (m_options.actualSize && request.width && request.height)
+        {
+            const auto view = viewport();
+            scale = float32x2(float(request.width) / std::max(view.w, 1),
+                              float(request.height) / std::max(view.h, 1));
+            // Align texel boundaries even for odd-sized viewports.
+            float32x2 size(float(request.width), float(request.height));
+            float32x2 offset = (float32x2(float(view.w), float(view.h)) - size + translate * size) * 0.5f;
+            translate += (round(offset) - offset) * 2.0f / size;
         }
         request.translate = translate;
         request.scale = scale;
@@ -431,7 +446,7 @@ namespace ifap
         m_overview = {};
         m_mouse_translate.end();
         m_mouse_scale.end();
-        m_listKey = KEYCODE_NONE;
+        m_browserKey = KEYCODE_NONE;
         m_nav_pending = false;
         if (toggle)
             m_browser.toggle();
@@ -617,18 +632,19 @@ namespace ifap
         }
     }
 
-    void AppView::stepList(Keycode code)
+    void AppView::stepBrowser(Keycode code)
     {
         m_browser.step(code);
-        if (m_browser.selected != m_current_index)
+        // Grid needs only the highlighted tile. Open the full image on demand.
+        if (m_browser.mode == Mode::List && m_browser.selected != m_current_index)
             commitNavigation(m_browser.selected);
     }
 
     void AppView::onKeyRelease(Keycode code)
     {
-        if (code == m_listKey)
+        if (code == m_browserKey)
         {
-            m_listKey = KEYCODE_NONE;
+            m_browserKey = KEYCODE_NONE;
             requestRedraw();
         }
         if (code == KEYCODE_SPACE) m_spaceDown = false;
@@ -675,15 +691,15 @@ namespace ifap
             {
                 case KEYCODE_LEFT: case KEYCODE_RIGHT: case KEYCODE_UP: case KEYCODE_DOWN:
                 case KEYCODE_HOME: case KEYCODE_END: case KEYCODE_PAGE_UP: case KEYCODE_PAGE_DOWN:
-                    if (m_browser.mode == Mode::Grid || code == m_listKey)
+                    if (code == m_browserKey)
                         return;
-                    m_listKey = KEYCODE_NONE;
+                    m_browserKey = KEYCODE_NONE;
                     if (code != KEYCODE_HOME && code != KEYCODE_END)
                     {
-                        m_listKey = code;
-                        m_listRepeatAt = mango::Time::ms() + repeat_hold_ms;
+                        m_browserKey = code;
+                        m_browserRepeatAt = mango::Time::ms() + repeat_hold_ms;
                     }
-                    stepList(code);
+                    stepBrowser(code);
                     requestRedraw();
                     return;
                 case KEYCODE_Q: case KEYCODE_W:
@@ -720,7 +736,7 @@ namespace ifap
                     m_browser.toggleTag();
                     if (m_browser.mode == Mode::List)
                     {
-                        stepList(KEYCODE_DOWN);
+                        stepBrowser(KEYCODE_DOWN);
                     }
                     requestRedraw();
                 }
@@ -809,22 +825,40 @@ namespace ifap
 
     void AppView::onDropFiles(const FileIndex& fileIndex)
     {
-        interruptIdle();
-        if (fileIndex.empty())
-        {
+        namespace fs = std::filesystem;
+        if (fileIndex.empty() || fileIndex[0].name.empty())
             return;
+
+        std::string name = fileIndex[0].name;
+        auto nativePath = [](const std::string& path)
+        {
+            fs::path p(std::u8string(path.begin(), path.end()));
+            if (p.empty())
+                return fs::path(".");
+            return p.has_filename() ? p : p.parent_path();
+        };
+        const auto dropped = nativePath(name);
+        std::error_code ec;
+        const bool directory = fs::is_directory(dropped, ec);
+        if (directory || name.back() == '/' || name.back() == '\\' ||
+            filesystem::Mapper::isCustomMapper(name))
+        {
+            // Compare before interrupting idle work or resetting any UI state.
+            // A specific image in the current folder still selects that image.
+            if (auto current = m_texture_cache.path())
+            {
+                const auto root = nativePath(current->pathname());
+                if (dropped == root || fs::equivalent(dropped, root, ec))
+                    return;
+            }
+            if (directory && name.back() != '/' && name.back() != '\\')
+                name += '/';
         }
 
-        auto& object = fileIndex[0];
-
-        std::string name = object.name;
-        std::error_code ec;
-        if (!name.empty() && name.back() != '/' && name.back() != '\\' &&
-            std::filesystem::is_directory(std::filesystem::path(std::u8string(name.begin(), name.end())), ec))
-            name += '/';
+        interruptIdle();
+        m_current_task.reset();
         const size_t index = m_texture_cache.setCurrentPath(name);
         m_browser.reset(index == -1u ? 0 : index);
-        m_current_task.reset();
         m_current_index = 0;
         m_awaiting_display = false;
         m_nav_pending = false;
@@ -955,7 +989,9 @@ namespace ifap
             {
                 // Presentation settling keeps frames running after upload. The
                 // selected texture can be shown as soon as it is drawable.
-                if (m_current_task && m_current_task->index == m_browser.selected &&
+                if (request.tile.extent.width)
+                    preview = PreviewState::Ready;
+                else if (m_current_task && m_current_task->index == m_browser.selected &&
                     m_current_task->gpu_texture_ready && request.texture &&
                     request.texture == m_current_task->texture.handle &&
                     m_renderer.isTextureLayoutReady(request.texture))
@@ -965,14 +1001,14 @@ namespace ifap
                 else if (mango::Time::ms() - m_last_nav_commit_ms >= 150)
                     preview = PreviewState::Loading;
 
-                request.scale = computeAspect();
+                request.scale = computeAspect(request.width, request.height);
                 request.translate = float32x2(0.0f);
             }
             const auto view = viewport();
             if (m_browser.mode == Mode::View)
             {
                 request.adjustments = m_options.adjustments;
-                if (view.y + view.h < m_renderer.swapchainHeight())
+                if (!request.tile.extent.width && view.y + view.h < m_renderer.swapchainHeight())
                 {
                     auto h = m_browser.histogram(view);
                     request.histogram = {float(h.x), float(h.y), float(h.w), float(h.h), 0, 1};
@@ -1055,15 +1091,15 @@ namespace ifap
                 deadline = current_time + interval;
             return true;
         };
-        if (m_browser.mode == Mode::List && m_listKey != KEYCODE_NONE)
+        if (m_browser.mode != Mode::View && m_browserKey != KEYCODE_NONE)
         {
-            if (!m_window.isKeyPressed(m_listKey))
-                m_listKey = KEYCODE_NONE;
+            if (!m_window.isKeyPressed(m_browserKey))
+                m_browserKey = KEYCODE_NONE;
             else
             {
-                if (repeatDue(m_listRepeatAt, list_repeat_ms))
-                    stepList(m_listKey);
-                m_window.requestFrameIn(double(m_listRepeatAt - current_time) / 1000.0);
+                if (repeatDue(m_browserRepeatAt, list_repeat_ms))
+                    stepBrowser(m_browserKey);
+                m_window.requestFrameIn(double(m_browserRepeatAt - current_time) / 1000.0);
             }
         }
 
@@ -1104,7 +1140,7 @@ namespace ifap
         const size_t pending_bytes = m_current_task ? m_current_task->estimatedBytes() : 0;
         const bool defer_present = viewing && m_awaiting_display && m_current_task &&
             m_current_task->isDecoding() && !nav_held &&
-            pending_bytes < (256ull << 20);
+            pending_bytes < (256ull << 20) && !m_browser.hasThumbnail(m_current_index);
         if (m_debug)
             updateUsageGraph();
         if (!defer_present)

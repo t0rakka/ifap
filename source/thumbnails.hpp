@@ -2,7 +2,7 @@
 
 #include "texture.hpp"
 #include <iris/rect.hpp>
-#include <array>
+#include <unordered_map>
 #include <future>
 #include <stop_token>
 
@@ -10,37 +10,74 @@ namespace ifap
 {
     class Thumbnails
     {
-        static constexpr int side = 256;
-        static constexpr int across = 16;
+        static constexpr int side = 128;
+        static constexpr int across = 4096 / side;
+
+    public:
+        static constexpr int capacity = across * across;
+
+    private:
+        struct IdleImage
+        {
+            std::unique_ptr<mango::image::Bitmap> bitmap;
+            int width, height;
+            bool hdr;
+        };
         struct Slot
         {
             size_t index = size_t(-1);
             size_t used = 0;
             iris::Rect region {};
+            int width = 0, height = 0; // original dimensions, before IDCT scaling
+            bool hdr = false;
+            double evictionWeight = 1;
         };
-        std::array<Slot, across * across> slots {};
+        std::vector<Slot> slots;
+        std::unordered_map<size_t, size_t> locations;
+        std::vector<TextureHandle> pages;
+        TextureHandle scratch = 0;
+        size_t pageLimit = 0;
         size_t tick = 0;
-        TextureHandle atlas = 0;
+        size_t firstVisible = 0, endVisible = 0, center = 0;
+        bool grow(VKRenderer& renderer);
+        size_t victim() const;
+        void store(size_t n, Slot tile);
+        void promoteVisible(VKRenderer& renderer);
+        static iris::Rect cell(size_t n);
         std::vector<size_t> pending;
 
-        // Only one speculative CPU decode can be outstanding, even across
-        // directory changes. Workers never touch the atlas or the texture cache.
+        // Speculative CPU decodes. The count follows the machine: 1 below 8
+        // cores, 2 from 8, and 4 from 12. Workers never touch the atlas or
+        // the texture cache.
+        struct IdleJob
+        {
+            size_t index = 0;
+            std::stop_source stop;
+            std::future<IdleImage> result;
+        };
+        struct IdleUpload
+        {
+            size_t index = 0;
+            IdleImage image;
+        };
         size_t idleCursor = 0;
-        size_t idleIndex = 0;
-        std::stop_source idleStop;
-        std::future<std::unique_ptr<mango::image::Bitmap>> idleResult;
+        std::vector<IdleJob> idleJobs;
+        std::vector<IdleUpload> idleUploads;
         mango::ConcurrentQueue idleQueue { "iFap idle thumbnails" };
-        static std::unique_ptr<mango::image::Bitmap> decodeIdle(
-            std::shared_ptr<mango::filesystem::Path> path, std::string name, std::stop_token stop);
+        static size_t idleLimit();
+        bool idleBusy(size_t index) const;
+        static IdleImage decodeIdle(
+            const ImageSource& input, std::stop_token stop);
 
     public:
         void reset();
         void remap(const IndexRemap& map);
         void interrupt();
         bool warm(VKRenderer& renderer, const TextureCache& cache, size_t selected);
-        bool update(VKRenderer& renderer, TextureCache& cache, size_t first = 0, size_t end = 0);
+        bool update(VKRenderer& renderer, TextureCache& cache, size_t selected, size_t first = 0, size_t end = 0, size_t columns = 0);
         bool draw(VKRenderer& renderer, const TextureCache& cache);
         const iris::Rect* find(size_t index) const;
-        TextureHandle texture() const { return atlas; }
+        TextureHandle texture() const { return pages.empty() ? 0 : pages.front(); }
+        bool preview(size_t index, ImageDrawRequest& request, size_t count, int direction, size_t limit) const;
     };
 }

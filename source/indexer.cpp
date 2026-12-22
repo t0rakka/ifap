@@ -31,66 +31,58 @@ namespace ifap
         stop();
         {
             std::lock_guard<std::mutex> lock(m_mutex);
-            m_filenames.clear();
+            m_files.clear();
         }
     }
 
-    void ImageFileIndexer::folder(const Path& path, const std::string& prefix, int depth)
+    void ImageFileIndexer::folder(const std::shared_ptr<Path>& path, const std::shared_ptr<Path>& owner,
+                                  size_t rootLength, bool archived)
     {
-        std::vector<std::string> names;
-        std::vector<std::pair<std::string, int>> subfolders;
-
+        std::vector<std::pair<std::string, u64>> names;
+        std::vector<std::pair<std::string, bool>> subfolders;
         {
-            std::lock_guard<std::recursive_mutex> lock(filesystem_mutex);
-
-            for (auto& info : path)
+            std::lock_guard lock(filesystem_mutex);
+            for (const auto& info : *path)
             {
                 if (m_stop)
-                {
                     return;
-                }
-
-                bool encrypted = info.isEncrypted();
-                if (encrypted)
-                {
+                if (info.isEncrypted())
                     continue;
-                }
-
-                if (!info.isDirectory())
-                {
-                    std::string extension = filesystem::getExtension(info.name);
-                    if (!extension.empty() && mango::image::isImageDecoder(extension))
-                    {
-                        std::string filename = mango::removePrefix(path.pathname() + info.name, prefix);
-                        names.emplace_back(filename);
-                    }
-                }
-                else
-                {
-                    const int cost = info.isContainer();
-                    if (depth < 2)
-                    {
-                        subfolders.emplace_back(info.name, cost);
-                    }
-                }
+                if (info.isDirectory())
+                    subfolders.emplace_back(info.name, info.isContainer());
+                else if (image::isImageDecoder(info.name))
+                    names.emplace_back(info.name, info.size);
             }
         }
 
-        // sort names
-        std::sort(names.begin(), names.end());
-
-        // store names
         if (!names.empty())
         {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            m_filenames.insert(m_filenames.end(), names.begin(), names.end());
+            std::sort(names.begin(), names.end());
+            const auto prefix = path->pathname().substr(rootLength);
+            const size_t offset = owner->pathname().size() - rootLength;
+            std::lock_guard lock(m_mutex);
+            for (const auto& [name, bytes] : names)
+                m_files.push_back({owner, prefix + name, offset, archived, bytes});
         }
 
-        for (const auto& [name, cost] : subfolders)
+        for (const auto& [name, container] : subfolders)
         {
-            std::lock_guard<std::recursive_mutex> lock(filesystem_mutex);
-            Path child(path, name);
-            folder(child, prefix, depth + cost);
+            if (m_stop)
+                return;
+            std::shared_ptr<Path> child;
+            try
+            {
+                std::lock_guard lock(filesystem_mutex);
+                child = std::make_shared<Path>(*path, name);
+            }
+            catch (const std::exception& e)
+            {
+                printLine(Print::Warning, "Skipping {}{}: {}", path->pathname(), name, e.what());
+                continue;
+            }
+            // Mango keeps the parent mapper and backing memory alive. Ordinary
+            // directories share the same owner, even deep inside an archive.
+            folder(child, container ? child : owner, rootLength, archived || container);
         }
     }
 
@@ -99,22 +91,28 @@ namespace ifap
         return m_running;
     }
 
-    void ImageFileIndexer::start(const std::string& pathname)
+    void ImageFileIndexer::start(std::shared_ptr<Path> root)
     {
         reset();
 
         m_running = true;
         m_stop = false;
 
-        m_queue.enqueue([this, pathname]
+        m_queue.enqueue([this, root = std::move(root)]
         {
             u64 time0 = mango::Time::ms();
             printLine(Print::Info, "Indexer: start.");
 
+            try
             {
-                std::lock_guard<std::recursive_mutex> lock(filesystem_mutex);
-                Path path(pathname);
-                folder(path, pathname, 0);
+                // For an explicit path inside an archive, Mango has already
+                // consumed the container prefix before indexing starts.
+                const filesystem::Mapper& mapper = *root;
+                folder(root, root, root->pathname().size(), mapper.basepath() != root->pathname());
+            }
+            catch (const std::exception& e)
+            {
+                printLine(Print::Warning, "Indexing {}: {}", root->pathname(), e.what());
             }
 
             u64 time1 = mango::Time::ms();
@@ -147,35 +145,41 @@ namespace ifap
     {
         std::lock_guard lock(m_mutex);
         IndexRemap remap;
-        remap.indices.resize(m_filenames.size(), IndexRemap::removed);
+        remap.indices.resize(m_files.size(), IndexRemap::removed);
         size_t write = 0;
-        for (size_t i = 0; i < m_filenames.size(); ++i)
+        for (size_t i = 0; i < m_files.size(); ++i)
         {
             if (indices.contains(i))
                 continue;
             remap.indices[i] = write;
             if (write != i)
-                m_filenames[write] = std::move(m_filenames[i]);
+                m_files[write] = std::move(m_files[i]);
             ++write;
         }
-        m_filenames.resize(write);
+        m_files.resize(write);
         return remap;
     }
 
     size_t ImageFileIndexer::size() const
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        return m_filenames.size();
+        return m_files.size();
+    }
+
+    ImageSource ImageFileIndexer::source(size_t index) const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (index >= m_files.size())
+        {
+            return {};
+        }
+        return m_files[index];
     }
 
     std::string ImageFileIndexer::operator [] (size_t index) const
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        if (index >= m_filenames.size())
-        {
-            return {};
-        }
-        return m_filenames[index];
+        std::lock_guard lock(m_mutex);
+        return index < m_files.size() ? m_files[index].name : std::string();
     }
 
 } // namespace ifap

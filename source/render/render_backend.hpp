@@ -85,6 +85,7 @@ namespace ifap
         bool hasAlpha = false;
         float opacity = 1.0f;
         Adjustments adjustments;
+        VkRect2D tile {}; // temporary preview in an atlas page
         VkViewport histogram {};
         VkViewport viewport {};
         TextureFilter filter = TextureFilter::BILINEAR;

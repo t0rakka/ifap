@@ -15,6 +15,7 @@ layout(push_constant) uniform Push
     layout(offset = 40) float gain;
     layout(offset = 44) float sharpen;
     layout(offset = 48) float ceiling;
+    layout(offset = 64) vec4 tile;
 } pc;
 
 vec4 cubic(float v)
@@ -128,7 +129,16 @@ void main()
     bool checker = (pc.flags & 2) != 0;
     bool premul = (pc.flags & 4) != 0;
     bool associate = checker && !mask && !premul && (pc.flags & 8) != 0;
-    vec4 c = reconstruct(associate);
+    vec4 c;
+    if (pc.tile.z > 0.0)
+    {
+        // Clamp to texel centers so filtering cannot bleed adjacent images.
+        vec2 p = pc.tile.xy + clamp(texcoord * pc.tile.zw, vec2(0.5), pc.tile.zw - 0.5);
+        c = textureLod(uTexture, p / vec2(textureSize(uTexture, 0)), 0.0);
+        if (associate) c.rgb *= c.a;
+    }
+    else
+        c = reconstruct(associate);
     vec2 stepUV = max(pc.uTexScale, fwidth(texcoord));
     float alpha = clamp(c.a, 0.0, 1.0);
     if (mask)

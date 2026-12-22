@@ -33,25 +33,40 @@ image-only display and the previous workspace, independently of fullscreen.
   image-only mode. Sampling starts fresh when enabled and stops when disabled.
   Use `--debug` to start with the graph enabled.
   Tagging and trash shortcuts are disabled here and in image-only display.
-- **Grid** selects the tile under the pointer, including while scrolling.
-  The last selection stays active when the pointer leaves the tiles.
+- **Grid** lets you select a tile with the arrow keys or the pointer.
+  The keyboard selection stays active until you move the pointer over
+  a tile, click a tile or scroll the grid.
   Use the − and + buttons, Ctrl + wheel, or 1 / 2 / 3 for Small, Medium
   (default) and Large. Grid remembers the size for the session and draws
   the same cached thumbnails at each size.
   Press Space to toggle its tag. Click the tile or press V to open it in View.
 - **List** previews the file selected by keyboard or by clicking a filename.
-  Click the preview to open it in View. Hold an arrow key or Page Up/Down to repeat.
+  The filename and file size appear below the preview. Click it to open the image in View. Hold an arrow key or Page Up/Down to repeat.
   When scrolling would hide the selection, the nearest visible row becomes
   active. Space toggles the active tag and advances one row, stopping at the end.
 
-View, List and Grid share one texture cache. Each decoded image can populate
-a runtime-only FP16 thumbnail atlas on the GPU (256 slots of 256 × 256 pixels,
-128 MiB). Grid requests missing images in the visible area. Thumbnails can
-stay in the atlas after the full-size texture leaves the cache.
+View, List and Grid share decoded textures. Their soft budget is 37.5% of
+the largest Vulkan device-local heap, between 512 MiB and 12 GiB. If the
+heap size is unknown, the fallback is 3 GiB. This measures capacity, including
+shared memory on unified systems. Run with `--info` to see the budget.
 
-After 500 ms of inactivity in View or List, iFap uses one Mango worker to
-fill empty atlas slots with nearby thumbnails. It waits for foreground
-decodes and prefetch to finish. Navigation requests cancellation. Grid
+Each FP16 thumbnail page holds 1,024 tiles of 128 × 128 pixels (128 MiB).
+Pages are allocated as needed, up to two pages on smaller GPUs or four
+when the device-local heap is at least 16 GiB. This memory is separate
+from the full-image budget. Visible tiles stay resident. Replacement favors
+nearby, recent and expensive images using their original pixel counts.
+
+Grid fills visible gaps first and can prefetch one row above and below when
+there is space. Under pressure it keeps nearby full images for opening in
+View. View and image-only mode can display a cached thumbnail while the
+full image loads. List only previews the selected file. Sharpening and
+the histogram wait for the full image.
+
+After 500 ms of inactivity in View or List, iFap fills empty atlas slots
+with nearby thumbnails once foreground decoding and prefetch finish.
+It runs up to four idle jobs on systems with 12 or more logical CPUs,
+two on systems with 8–11, and one otherwise. Each job disables internal
+decoder multithreading. Navigation requests cancellation. Grid
 uses the shared Vulkan decoder for any remaining gaps. Run with `--info`
 to see completed background thumbnails marked `[idle]` in the log.
 
@@ -74,7 +89,10 @@ On compact Mac keyboards use Ctrl+Fn+Delete for forward Delete.
 | Click a grid tile or list preview | Open in View |
 | Click a list row | Select and preview the file |
 | Backspace (Mac Delete) | Return to the previous mode, marked with ←. In image-only mode, restore the hidden UI. |
-| Arrows, Home, End, Page Up/Down | Navigate List |
+| Grid: ← / → | Cycle within the current row |
+| Grid: ↑ / ↓ | Move in the same column, stopping at its ends |
+| List: arrows | Previous / next file |
+| Grid or List: Home, End, Page Up/Down | First file, last file, previous page, next page |
 | Wheel in Grid or List | Smooth scrolling in Grid, row scrolling in List |
 | `←` / `Q` | Previous image in View |
 | `→` / `W` | Next image |
@@ -136,7 +154,15 @@ They leave files, thumbnails, List previews and the alpha mask unchanged.
 
 ### Archives and containers
 
-This is where MANGO earns its keep. iFap does not shell out to `unzip` or spawn extractors — the viewer opens the container, indexes what's inside, and streams individual members through the image decoders directly.
+The indexer, full-image decoder and idle thumbnail workers share one MANGO
+`filesystem::Path` per container. Each image opens relative to its innermost
+container. Stored entries can be read directly from the mapping. Compressed
+entries use the buffer MANGO returns, without another copy in iFap.
+
+A nested archive keeps its parent mapping alive. If the nested archive itself
+is compressed, its unpacked bytes can remain resident while browsing that
+collection. Archive members can be tagged, but only loose files can be moved
+to Trash.
 
 ```bash
 ./ifap ~/downloads/chapter.zip

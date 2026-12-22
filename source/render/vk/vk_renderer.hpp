@@ -44,6 +44,8 @@ namespace ifap
         int swapchainHeight() const;
 
         int getMaxTextureDimension() const;
+        u64 localHeapBytes() const;
+        void swapTiles(TextureHandle front, iris::Rect a, TextureHandle back, iris::Rect b, TextureHandle scratch);
 
         TextureHandle createTexture(int width, int height, PixelFormat format, const void* initial_data);
         void uploadTextureRegion(TextureHandle handle, PixelFormat format,

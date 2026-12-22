@@ -72,9 +72,9 @@ namespace ifap
         bool m_debugDown = false;
         bool m_deleteDown = false;
         bool m_spaceDown = false;
-        Keycode m_listKey = KEYCODE_NONE;
-        u64 m_listRepeatAt = 0;
-        void stepList(Keycode code);
+        Keycode m_browserKey = KEYCODE_NONE;
+        u64 m_browserRepeatAt = 0;
+        void stepBrowser(Keycode code);
         void mode(Mode next, bool toggle = false);
         iris::Rect viewport() const;
 
@@ -118,7 +118,8 @@ namespace ifap
         void nextImage(int direction, bool latch = false);
         void resetTransformation();
 
-        float32x2 computeAspect() const;
+        ImageDrawRequest displayImage() const;
+        float32x2 computeAspect(int width = 0, int height = 0) const;
         float32x2 computeTranslate() const;
         float computeScale() const;
 

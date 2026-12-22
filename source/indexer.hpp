@@ -4,6 +4,7 @@
 */
 #pragma once
 
+#include <memory>
 #include <set>
 #include <vector>
 #include <mango/core/thread.hpp>
@@ -27,6 +28,19 @@ namespace ifap
         void apply(std::vector<size_t>& entries) const;
     };
 
+    // The UI uses a root-relative name. File opens start at the innermost
+    // container and skip the prefix that its mapper has already consumed.
+    struct ImageSource
+    {
+        std::shared_ptr<mango::filesystem::Path> path;
+        std::string name;
+        size_t offset = 0;
+        bool archived = false;
+        mango::u64 bytes = 0;
+
+        std::string member() const { return name.substr(offset); }
+    };
+
     class ImageFileIndexer
     {
     protected:
@@ -37,10 +51,11 @@ namespace ifap
         std::atomic<bool> m_stop { false };
         mutable std::mutex m_mutex;
 
-        std::vector<std::string> m_filenames;
+        std::vector<ImageSource> m_files;
 
         void reset();
-        void folder(const Path& path, const std::string& prefix, int depth);
+        void folder(const std::shared_ptr<Path>& path, const std::shared_ptr<Path>& owner,
+                    size_t rootLength, bool archived);
 
     public:
         ImageFileIndexer();
@@ -48,10 +63,11 @@ namespace ifap
 
         bool isRunning() const;
 
-        void start(const std::string& pathname);
+        void start(std::shared_ptr<Path> root);
         void stop();
         IndexRemap forget(const std::set<size_t>& indices);
 
+        ImageSource source(size_t index) const;
         size_t size() const;
         std::string operator [] (size_t index) const;
     };

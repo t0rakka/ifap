@@ -322,10 +322,27 @@ namespace ifap
         s64 next = selected;
         switch (key)
         {
-            case KEYCODE_LEFT:  --next; break;
-            case KEYCODE_RIGHT: ++next; break;
-            case KEYCODE_UP:    next -= columns; break;
-            case KEYCODE_DOWN:  next += columns; break;
+            case KEYCODE_LEFT:
+            case KEYCODE_RIGHT:
+                if (mode == Mode::Grid)
+                {
+                    // Left from the first cell of a row lands on the last cell
+                    // of the previous row. Right from the last cell lands on
+                    // the first cell of the next row. The first and last images
+                    // stop the move.
+                    next += key == KEYCODE_LEFT ? -1 : 1;
+                }
+                else
+                    next += key == KEYCODE_LEFT ? -1 : 1;
+                break;
+            case KEYCODE_UP:
+                if (next >= columns)
+                    next -= columns;
+                break;
+            case KEYCODE_DOWN:
+                if (selected + columns < count)
+                    next += columns;
+                break;
             case KEYCODE_PAGE_UP:   next -= rows * columns; break;
             case KEYCODE_PAGE_DOWN: next += rows * columns; break;
             case KEYCODE_HOME: next = 0; break;
@@ -395,7 +412,7 @@ namespace ifap
         scale = dpi;
         count = files.size();
         if (mode != Mode::Grid)
-            thumbnails.update(renderer, cache);
+            thumbnails.update(renderer, cache, selected);
         if (mode == Mode::View)
             return false;
 
@@ -412,7 +429,7 @@ namespace ifap
         auto tile = [&](int units) { return std::max(1, int(std::round(units * dpi * factors[gridSize]))); };
         columns = grid ? std::clamp(w / tile(196), 1, 16) : 1;
         int rowHeight = grid ? tile(174) : std::max(1, px(32));
-        rows = std::clamp(h / rowHeight, 1, grid ? 256 / columns - 1 : 256);
+        rows = std::clamp(h / rowHeight, 1, grid ? Thumbnails::capacity / columns - 1 : 256);
         cellWidth = grid ? w / columns : std::min(px(420), w * 2 / 5);
         cellHeight = h / rows;
         area = { px(14), px(64), cellWidth * columns, cellHeight * rows };
@@ -454,17 +471,19 @@ namespace ifap
         // it active until the pointer moves, clicks or scrolls again.
         if (scrolling)
             selectUnderPointer();
-        const bool loading = thumbnails.update(renderer, cache, firstRow * columns, visibleEnd());
+        const bool loading = thumbnails.update(renderer, cache, selected, firstRow * columns, visibleEnd(), columns);
         return loading || gridRow != targetRow;
     }
 
-    static std::string fileSize(size_t bytes)
+    static std::string fileSize(u64 bytes)
     {
         if (bytes < 1024)
             return fmt::format("{} B", bytes);
         if (bytes < 1024 * 1024)
             return fmt::format("{:.1f} KiB", bytes / 1024.0);
-        return fmt::format("{:.2f} MiB", bytes / 1048576.0);
+        if (bytes < (1ull << 30))
+            return fmt::format("{:.2f} MiB", bytes / 1048576.0);
+        return fmt::format("{:.2f} GiB", bytes / 1073741824.0);
     }
 
     static void fileInfo(iris::Widgets& ui, int width, int height, int y, const std::string& name, const DecodeTask* task)
@@ -494,7 +513,7 @@ namespace ifap
 
         line("FILE", c.muted, 11);
         line(filesystem::removePath(name), c.white, 13);
-        if (!task || task->name != name || !task->header_ready.load())
+        if (!task || task->source.name != name || !task->header_ready.load())
         {
             line(task && task->prepare_state == PrepareState::Failed ? "Unavailable" : "Loading…", c.muted, 12);
             return;
@@ -671,7 +690,7 @@ namespace ifap
             Rect r = cell(i);
             const bool tagged = tags.contains(i);
             const bool current = i == selected;
-            const auto background = tagged ? c.yellow : current ? c.hover : c.panel;
+            const auto background = tagged ? c.yellow : grid ? c.ink : current ? c.hover : c.panel;
             const auto ink = tagged ? c.ink : c.white;
             if (current)
                 canvas.draw({r.x, r.y, r.w, r.h - px(1)}, c.lavender);
@@ -682,7 +701,8 @@ namespace ifap
             if (grid)
             {
                 Rect photo { r.x + pad, r.y + pad, r.w - 2 * pad, r.h - px(small ? 23 : 36) };
-                canvas.draw(photo, c.ink);
+                if (tagged)
+                    canvas.draw(photo, c.ink);
                 auto region = thumbnails.find(i);
                 if (region && region->w)
                     canvas.atlas(photo, *region);
@@ -722,7 +742,11 @@ namespace ifap
             else if (previewState != PreviewState::Pending)
                 ui.label(left + preview.w / 2, preview.y + preview.h / 2,
                          previewState == PreviewState::Failed ? "Unavailable" : "Loading…", c.muted, 13, true);
-            ui.caption({left, area.y + area.h - px(32), preview.w, px(32)}, files[selected], c.white, 14);
+            const auto file = files.source(selected);
+            const int top = area.y + area.h - px(32);
+            const int sizeWidth = std::min(preview.w, px(98));
+            ui.caption({left, top, preview.w - sizeWidth - px(12), px(32)}, file.name, c.white, 14);
+            ui.caption({left + preview.w - sizeWidth, top, sizeWidth, px(32)}, fileSize(file.bytes), c.lavender, 14);
         }
         canvas.draw({0, height - px(32), width, px(32)}, c.panel);
         ui.caption({px(16), height - px(32), width - px(32), px(32)},

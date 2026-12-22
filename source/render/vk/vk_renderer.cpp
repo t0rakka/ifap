@@ -37,6 +37,7 @@ namespace ifap
             float sharpen;
             float ceiling;
             float accent[3];
+            float tile[4];
         };
 
         struct SolidPushConstants
@@ -46,7 +47,8 @@ namespace ifap
         };
 
         static_assert(offsetof(ProcessingPushConstants, texScale) == 16);
-        static_assert(sizeof(ProcessingPushConstants) == 64);
+        static_assert(offsetof(ProcessingPushConstants, tile) == 64);
+        static_assert(sizeof(ProcessingPushConstants) == 80);
 
         constexpr VkFormat kProcessingFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 
@@ -1123,7 +1125,7 @@ namespace ifap
         const VkFormat vkFormat = toVkFormat(format);
         ImageAllocation image = createImage(width, height, vkFormat,
                     VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                    (vkFormat == kProcessingFormat ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0));
+                    (vkFormat == kProcessingFormat ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0));
 
         if (image.image == VK_NULL_HANDLE)
         {
@@ -1859,7 +1861,7 @@ namespace ifap
         if (slot >= m_contentDescriptors.size())
             return false;
         VkDescriptorSet descriptor = m_contentDescriptors[slot];
-        VkSampler sampler = selectSampler(request.filter);
+        VkSampler sampler = selectSampler(request.tile.extent.width ? TextureFilter::BILINEAR : request.filter);
 
         VkDescriptorImageInfo imageInfo =
         {
@@ -1906,6 +1908,14 @@ namespace ifap
         push.opacity = request.opacity;
         push.gain = std::exp2(request.adjustments.exposure);
         push.sharpen = request.adjustments.sharpen;
+        if (request.tile.extent.width)
+        {
+            push.tile[0] = float(request.tile.offset.x);
+            push.tile[1] = float(request.tile.offset.y);
+            push.tile[2] = float(request.tile.extent.width);
+            push.tile[3] = float(request.tile.extent.height);
+            push.sharpen = 0;
+        }
         push.ceiling = std::exp2(request.adjustments.headroom);
         if (request.adjustments.clipping)
             push.flags |= 16;
@@ -1993,11 +2003,60 @@ namespace ifap
             barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
             barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
             vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                0, 0, nullptr, 0, nullptr, 1, &barrier);
         }
         else
             setDynamicViewportScissor(commandBuffer);
         return true;
+    }
+
+    // Iris binds one atlas. Exchange equal-sized slots entirely on the graphics
+    // queue before drawing the visible page. No readback or host-side fence.
+    void VKRenderer::swapTiles(TextureHandle front, iris::Rect a, TextureHandle back, iris::Rect b, TextureHandle scratch)
+    {
+        m_impl->beginCommandBufferRecording();
+        auto cmd = m_impl->frameCommandBuffer(m_impl->m_frame.imageIndex());
+        auto transition = [&](TextureHandle handle, VkImageLayout from, VkImageLayout to)
+        {
+            auto* texture = m_impl->getTexture(handle);
+            texture->last_used_value = m_impl->m_frame_value;
+            VkImageMemoryBarrier barrier { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+            barrier.image = texture->image;
+            barrier.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+            barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.oldLayout = from;
+            barrier.newLayout = to;
+            barrier.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+            barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                                 0, 0, nullptr, 0, nullptr, 1, &barrier);
+            return texture->image;
+        };
+        constexpr auto read = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        constexpr auto src = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        constexpr auto dst = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        auto copy = [&](VkImage source, iris::Rect r, VkImage target, iris::Rect t)
+        {
+            VkImageCopy region {};
+            region.srcSubresource = region.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+            region.srcOffset = { r.x, r.y, 0 };
+            region.dstOffset = { t.x, t.y, 0 };
+            region.extent = { u32(a.w), u32(a.h), 1 };
+            vkCmdCopyImage(cmd, source, src, target, dst, 1, &region);
+        };
+        auto temp = transition(scratch, read, dst);
+        auto visible = transition(front, read, src);
+        copy(visible, a, temp, {});
+        transition(front, src, dst);
+        auto other = transition(back, read, src);
+        copy(other, b, visible, a);
+        transition(back, src, dst);
+        transition(scratch, dst, src);
+        copy(temp, {}, other, b);
+        transition(front, dst, read);
+        transition(back, dst, read);
+        transition(scratch, src, read);
     }
 
     bool VKRenderer::drawThumbnail(TextureHandle atlas, TextureHandle source, iris::Rect region, bool premultiplied)
@@ -2142,6 +2201,17 @@ namespace ifap
     {
         m_impl->endFrame(atlas, x, y, overlay);
     }
+    u64 VKRenderer::localHeapBytes() const
+    {
+        VkPhysicalDeviceMemoryProperties memory;
+        vkGetPhysicalDeviceMemoryProperties(m_impl->m_physicalDevice, &memory);
+        u64 largest = 0;
+        for (u32 i = 0; i < memory.memoryHeapCount; ++i)
+            if (memory.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+                largest = std::max<u64>(largest, memory.memoryHeaps[i].size);
+        return largest;
+    }
+
     int VKRenderer::getMaxTextureDimension() const { return m_impl->getMaxTextureDimension(); }
     int VKRenderer::swapchainWidth() const { return m_impl->swapchainWidth(); }
     int VKRenderer::swapchainHeight() const { return m_impl->swapchainHeight(); }

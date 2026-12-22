@@ -41,8 +41,7 @@ namespace ifap
     {
         // Captured on the UI thread at request time so the worker has a stable path to
         // open even if the user changes folder while this prepare is queued.
-        std::shared_ptr<Path> path;
-        std::string name;
+        ImageSource source;
         size_t index = 0; // UI thread only. Workers use the stable path and name.
 
         std::atomic<PrepareState> prepare_state { PrepareState::Preparing };
@@ -67,6 +66,7 @@ namespace ifap
         GpuTexture texture;
         std::string iccDescription;
         bool gpu_texture_ready = false;
+        bool thumbnailPending = false;
         int present_settle_frames = 0;
 
         // The worker publishes the fitted texture size with header_ready.
@@ -92,6 +92,9 @@ namespace ifap
     {
     protected:
         VKRenderer& m_renderer;
+        const size_t m_budget;
+        size_t m_gridCenter = 0;
+        bool m_grid = false;
         std::function<void()> m_on_content_changed;
         std::function<bool()> m_should_abort;
 
@@ -106,11 +109,9 @@ namespace ifap
         int m_completed = 0;
         std::vector<size_t> m_decoded;
 
-        // Evictable background store for images outside the active window. Budgeted
-        // by decoded-image bytes (not slot count) so one 16k frame costs what ~250
-        // hackatron JPEGs would. The visible image and its prefetch window live in
-        // m_pinned and are immune to eviction.
-        CostLRUCache<size_t, std::shared_ptr<DecodeTask>> m_cache { texture_memory_budget_bytes };
+        // Only enforceMemoryBudget evicts by bytes. A second limit inside
+        // insert() would discard a decode before the atlas can sample it.
+        LRUCache<size_t, std::shared_ptr<DecodeTask>> m_cache { size_t(-1) };
 
         // Pinned overlay: the current image plus the prefetch window. Entries here
         // are never evicted. As navigation moves the window, entries that fall out
@@ -132,7 +133,7 @@ namespace ifap
 
         std::shared_ptr<Path> m_current_path;
 
-        // File read lane: reads each file into RAM (chunked, abortable) and hands it
+        // File read lane: maps archive members or buffers loose files and hands data
         // to the decoder. One file at a time keeps spinning disks sequential.
         std::thread m_worker;
         std::mutex m_worker_mutex;
@@ -169,10 +170,12 @@ namespace ifap
             size_t bytes = 0;
         };
 
-        std::mutex m_partial_mutex;
+        // Guarded by m_worker_mutex. A read already in flight during a
+        // folder change must not repopulate the new folder's cache.
+        size_t m_readGeneration = 0;
         std::unordered_map<std::string, PartialFileRead> m_partial_reads;
 
-        void stashPartialRead(const std::string& key, std::unique_ptr<Buffer> buffer, size_t bytes);
+        void stashPartialRead(size_t generation, const std::string& key, std::unique_ptr<Buffer> buffer, size_t bytes);
         PartialFileRead takePartialRead(const std::string& key);
         void clearPartialReads();
 
@@ -191,7 +194,7 @@ namespace ifap
 
         void clearIndexedTasks();
         void workerThreadMain();
-        void runPrepare(const std::shared_ptr<DecodeTask>& task);
+        void runPrepare(const std::shared_ptr<DecodeTask>& task, size_t generation);
         void onDecoded(const std::weak_ptr<DecodeTask>& weak, const mango::vulkan::TextureResult& result);
         void drainGpuDestroys(bool force = false);
         void queueGpuDestroy(TextureHandle handle, size_t bytes);
@@ -202,7 +205,7 @@ namespace ifap
         void tickPrefetch(size_t priority_index);
         bool isAborting() const;
 
-        // Memory budget: clamp live window to texture_memory_budget_bytes.
+        // Memory budget: clamp live window to m_budget.
         size_t prefetchLimit() const;
         size_t inflightLimit() const;
         size_t taskCost(const DecodeTask& task) const;
@@ -210,7 +213,6 @@ namespace ifap
         size_t pendingDestroyBytes() const;
         size_t pressureBytes() const;
         void observeImageBytes(size_t bytes);
-        void refreshCacheCost(size_t index, const std::shared_ptr<DecodeTask>& task);
         // keep_index: never drop this pin (visible / just-finished). size_t(-1) = cache only.
         void enforceMemoryBudget(size_t keep_index, size_t reserve = 0);
 
@@ -234,7 +236,8 @@ namespace ifap
         void setPrefetchDirection(int direction);
         std::shared_ptr<DecodeTask> peekTask(size_t index) const;
         std::vector<size_t> takeDecoded() { return std::exchange(m_decoded, {}); }
-        bool requestGridImage(size_t index);
+        void setGridCenter(size_t index) { m_gridCenter = index; }
+        bool requestGridImage(size_t index, bool speculative = false);
         size_t activeDecodeCount() const { return countActiveDecodes(); }
         size_t maxInflightDecodes() const { return inflightLimit(); }
 

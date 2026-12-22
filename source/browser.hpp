@@ -85,6 +85,15 @@ namespace ifap
         Keycode control() const;
         bool overGraph() const { return visible() && mode == Mode::View && graphButton.contains(x, y); }
         bool visible() const { return !clean; }
+        bool hasThumbnail(size_t index) const
+        {
+            auto* r = thumbnails.find(index);
+            return r && r->w;
+        }
+        bool thumbnail(size_t index, ImageDrawRequest& request, int direction, size_t limit) const
+        {
+            return thumbnails.preview(index, request, count, direction, mode == Mode::List ? 1 : limit);
+        }
         TextureHandle atlas() const { return mode == Mode::Grid ? thumbnails.texture() : 0; }
         bool prepare(VKRenderer& renderer, TextureCache& cache, float dpi);
         bool drawThumbnails(VKRenderer& renderer, const TextureCache& cache) { return thumbnails.draw(renderer, cache); }
