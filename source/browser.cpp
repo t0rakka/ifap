@@ -33,6 +33,8 @@ namespace ifap
     {
         preview = {};
         dragging = -1;
+        filesScroll.release();
+        sidebarScroll.release();
         mode = next;
         clean = false;
         reveal = true;
@@ -298,6 +300,95 @@ namespace ifap
         return false;
     }
 
+    void Browser::placeScrollbars(int width)
+    {
+        auto px = [this](int n) { return int(std::round(n * scale)); };
+        if (mode == Mode::View)
+        {
+            filesScroll.place({}, 0, 1, 1);
+            if (sidebarLimit && sidebar.h)
+            {
+                const float content = float(sidebar.h + sidebarLimit);
+                sidebarScroll.place({ sidebar.x + sidebar.w - px(8), sidebar.y, px(6), sidebar.h },
+                                    float(sidebarOffset) / float(sidebarLimit),
+                                    float(sidebar.h) / content, px(20));
+            }
+            else
+                sidebarScroll.place({}, 0, 1, 1);
+            return;
+        }
+
+        sidebarScroll.place({}, 0, 1, 1);
+        if (!lastRow() || area.h <= 0)
+        {
+            filesScroll.place({}, 0, 1, 1);
+            return;
+        }
+        const float portion = float(rows) / float(lastRow() + rows);
+        const float position = float((mode == Mode::Grid ? gridRow : double(firstRow)) / double(lastRow()));
+        const int trackW = px(8);
+        const int trackX = std::min(area.x + area.w + px(4), std::max(0, width - trackW - px(4)));
+        filesScroll.place({ trackX, area.y, trackW, area.h }, position, portion, px(20));
+    }
+
+    void Browser::applyScroll(float position)
+    {
+        position = std::clamp(position, 0.0f, 1.0f);
+        reveal = false;
+        if (mode == Mode::View)
+        {
+            sidebarOffset = int(std::lround(position * float(sidebarLimit)));
+            return;
+        }
+        if (mode == Mode::Grid)
+        {
+            gridRow = targetRow = position * double(lastRow());
+            return;
+        }
+        firstRow = size_t(std::llround(position * double(lastRow())));
+        if (count)
+            selected = std::clamp(selected, firstRow, std::min(count, firstRow + rows) - 1);
+    }
+
+    bool Browser::scrollMouse(MouseButton button, int count)
+    {
+        if (button == MOUSEBUTTON_LEFT && count == 0)
+        {
+            const bool held = filesScroll.held || sidebarScroll.held;
+            filesScroll.release();
+            sidebarScroll.release();
+            return held;
+        }
+        if (button != MOUSEBUTTON_LEFT || count <= 0 || clean)
+            return false;
+
+        float position = 0;
+        if (mode == Mode::View)
+        {
+            if (!sidebarScroll.press(x, y, position))
+                return false;
+            applyScroll(position);
+            return true;
+        }
+        if (mode != Mode::Grid && mode != Mode::List)
+            return false;
+        if (!filesScroll.press(x, y, position))
+            return false;
+        applyScroll(position);
+        return true;
+    }
+
+    bool Browser::scrollDrag()
+    {
+        float position = 0;
+        if (sidebarScroll.drag(x, y, position) || filesScroll.drag(x, y, position))
+        {
+            applyScroll(position);
+            return true;
+        }
+        return false;
+    }
+
     void Browser::scroll(int delta)
     {
         if (mode == Mode::Grid)
@@ -414,7 +505,10 @@ namespace ifap
         if (mode != Mode::Grid)
             thumbnails.update(renderer, cache, selected);
         if (mode == Mode::View)
+        {
+            placeScrollbars(renderer.swapchainWidth());
             return false;
+        }
 
         auto px = [dpi](int n) { return int(std::round(n * dpi)); };
         const int width = renderer.swapchainWidth();
@@ -453,7 +547,10 @@ namespace ifap
         }
         firstRow = std::min(firstRow, lastRow());
         if (!grid)
+        {
+            placeScrollbars(width);
             return false;
+        }
 
         // Ease toward the wheel target in fractional rows, independent of frame rate.
         const u64 now = Time::us();
@@ -472,6 +569,7 @@ namespace ifap
         if (scrolling)
             selectUnderPointer();
         const bool loading = thumbnails.update(renderer, cache, selected, firstRow * columns, visibleEnd(), columns);
+        placeScrollbars(width);
         return loading || gridRow != targetRow;
     }
 
@@ -612,12 +710,8 @@ namespace ifap
             graphButton = iconButton({px(10), top, width, row - px(3)}, 5, "Usage graph", graphEnabled);
             if (selected < count)
                 fileInfo(ui, image.x, height, top + row + pad, files[selected], current);
-            if (sidebarLimit && sidebar.h)
-            {
-                int thumb = std::max(1, sidebar.h * sidebar.h / (sidebar.h + sidebarLimit));
-                int pos = sidebar.y + (sidebar.h - thumb) * sidebarOffset / sidebarLimit;
-                canvas.draw({image.x - px(5), pos, px(3), thumb}, c.muted);
-            }
+            placeScrollbars(width);
+            ui.scrollbar(sidebarScroll);
             if (height > px(410))
                 ui.caption({px(14), height - px(32), image.x - px(20), px(28)}, "Enter   Hide UI", c.muted, 12);
         }
@@ -726,12 +820,8 @@ namespace ifap
             canvas.draw({0, 0, width, area.y}, c.ink);
             canvas.draw({0, area.y + area.h, width, height - area.y - area.h}, c.ink);
         }
-        if (lastRow())
-        {
-            const int thumb = std::min(area.h, std::max(px(20), int(area.h * double(rows) / (lastRow()+rows))));
-            const int top = area.y + int((area.h - thumb) * (grid ? gridRow : double(firstRow)) / lastRow());
-            canvas.draw({ area.x + area.w + px(4), top, px(4), thumb }, c.muted);
-        }
+        placeScrollbars(width);
+        ui.scrollbar(filesScroll);
         preview = {};
         if (!grid && count)
         {

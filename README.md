@@ -98,10 +98,11 @@ On compact Mac keyboards use Ctrl+Fn+Delete for forward Delete.
 | List: arrows | Previous / next file |
 | Grid or List: Home, End, Page Up/Down | First file, last file, previous page, next page |
 | Wheel in Grid or List | Smooth scrolling in Grid, row scrolling in List |
+| Drag the scrollbar | Scroll Grid, List, or the View sidebar |
 | `←` / `Q` | Previous image in View |
 | `→` / `W` | Next image |
 | Left drag in View | Pan |
-| Right drag / wheel | Zoom / zoom around the pointer |
+| Right drag / wheel | Zoom around the press point / zoom around the pointer |
 | `0` / `Z` | Fit / 1:1 (one decoded texture pixel per physical display pixel) |
 | Click / drag in the navigator | Recenter / pan while zoomed in |
 | `1` / `2` / `3` | Nearest / bilinear / bicubic filter |

@@ -121,6 +121,8 @@ namespace ifap
         ImageDrawRequest displayImage() const;
         float32x2 computeAspect(int width = 0, int height = 0) const;
         float32x2 computeTranslate() const;
+        float32x2 zoomTranslate(int x, int y, float32x2 translate, float oldScale, float newScale) const;
+        float32x2 viewTranslate() const;
         float computeScale() const;
 
         ImageDrawRequest makeDrawRequest() const;

@@ -245,6 +245,27 @@ namespace ifap
         return float32x2(dx, dy);
     }
 
+    float32x2 AppView::zoomTranslate(int x, int y, float32x2 translate, float oldScale, float newScale) const
+    {
+        const auto view = viewport();
+        if (view.w < 1 || view.h < 1 || oldScale <= 0.0f || newScale <= 0.0f)
+            return translate;
+
+        float32x2 pointer(2.0f * (x - view.x) / view.w - 1.0f, 2.0f * (y - view.y) / view.h - 1.0f);
+        auto aspect = computeAspect();
+        translate += pointer / aspect * (1.0f / newScale - 1.0f / oldScale);
+        // Keep the anchor until a fitted edge is reached.
+        auto limit = max(float32x2(0.0f), float32x2(1.0f) - float32x2(1.0f) / (aspect * newScale));
+        return min(max(translate, -limit), limit);
+    }
+
+    float32x2 AppView::viewTranslate() const
+    {
+        if (!m_mouse_scale.enable)
+            return m_translate;
+        return zoomTranslate(m_mouse_scale.origin.x, m_mouse_scale.origin.y, m_translate, m_scale, computeScale());
+    }
+
     float AppView::computeScale() const
     {
         const auto view = viewport();
@@ -301,7 +322,7 @@ namespace ifap
     {
         auto request = displayImage();
         float32x2 scale = computeAspect(request.width, request.height) * computeScale();
-        float32x2 translate = m_translate + computeTranslate() / scale;
+        float32x2 translate = viewTranslate() + computeTranslate() / scale;
         if (m_options.actualSize && request.width && request.height)
         {
             const auto view = viewport();
@@ -467,6 +488,11 @@ namespace ifap
         };
         bool wasOverControl = overControl();
         m_browser.point(x, y);
+        if (m_browser.scrollDrag())
+        {
+            requestRedraw();
+            return;
+        }
         if (wasOverControl || m_browser.mode == Mode::Grid || overControl())
             requestRedraw();
         if (m_browser.mode != Mode::View)
@@ -494,7 +520,8 @@ namespace ifap
     {
         interruptIdle();
         m_browser.point(x, y);
-        if (m_browser.gridSizeMouse(button, count, button == MOUSEBUTTON_WHEEL && m_window.isKeyPressed(KEYCODE_CONTROL)) ||
+        if (m_browser.scrollMouse(button, count) ||
+            m_browser.gridSizeMouse(button, count, button == MOUSEBUTTON_WHEEL && m_window.isKeyPressed(KEYCODE_CONTROL)) ||
             m_browser.adjust(m_options, button, count))
         {
             requestRedraw();
@@ -604,7 +631,9 @@ namespace ifap
                 }
                 else
                 {
-                    m_scale = computeScale();
+                    const float next = computeScale();
+                    m_translate = zoomTranslate(m_mouse_scale.origin.x, m_mouse_scale.origin.y, m_translate, m_scale, next);
+                    m_scale = next;
                     m_mouse_scale.end();
                     requestRedraw();
                 }
@@ -612,16 +641,10 @@ namespace ifap
 
             case MOUSEBUTTON_WHEEL:
             {
-                const auto view = viewport();
                 float old = computeScale();
                 m_options.actualSize = false;
                 m_scale = std::clamp(old * std::pow(1.166667f, count / 120.0f), std::min(old, 0.3f), 65536.0f);
-                float32x2 pointer(2.0f * (x - view.x) / view.w - 1, 2.0f * (y - view.y) / view.h - 1);
-                auto aspect = computeAspect();
-                m_translate += pointer / aspect * (1 / m_scale - 1 / old);
-                // Keep the pointer anchored until a fitted edge is reached.
-                auto limit = max(float32x2(0.0f), float32x2(1.0f) - float32x2(1.0f) / (aspect * m_scale));
-                m_translate = min(max(m_translate, -limit), limit);
+                m_translate = zoomTranslate(x, y, m_translate, old, m_scale);
                 m_until = Time::ms() + 1500;
                 requestRedraw();
                 break;
