@@ -79,7 +79,7 @@ namespace ifap
     void AppView::warmGrid()
     {
         const ImageFileIndexer& files = m_texture_cache;
-        if (m_browser.mode == Mode::Grid || files.isRunning() || m_awaiting_display || m_nav_pending ||
+        if (files.isRunning() || m_awaiting_display || m_nav_pending ||
             m_nav_was_held || m_browserKey != KEYCODE_NONE || m_mouse_translate.enable ||
             m_mouse_scale.enable || m_texture_cache.activeDecodeCount())
             return;
@@ -520,6 +520,12 @@ namespace ifap
     {
         interruptIdle();
         m_browser.point(x, y);
+        // Side back button matches Backspace: return to the previous mode.
+        if (button == MOUSEBUTTON_X1 && count > 0)
+        {
+            mode(m_browser.backTarget());
+            return;
+        }
         if (m_browser.scrollMouse(button, count) ||
             m_browser.gridSizeMouse(button, count, button == MOUSEBUTTON_WHEEL && m_window.isKeyPressed(KEYCODE_CONTROL)) ||
             m_browser.adjust(m_options, button, count))
@@ -1096,7 +1102,10 @@ namespace ifap
             mango::Time::ms() >= m_idleAfter && !isExitRequested())
         {
             warmGrid();
-            return;
+            // Grid is showing the atlas. A tile that finished while idle has to
+            // be painted, including cells that were still waiting on a decode.
+            if (m_browser.mode != Mode::Grid)
+                return;
         }
 
         m_loop_active = true;

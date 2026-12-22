@@ -147,10 +147,13 @@ namespace ifap
 
     bool Thumbnails::warm(VKRenderer& renderer, const TextureCache& cache, size_t selected)
     {
-        if (pages.empty() || !pending.empty())
+        if (!pending.empty())
             return false;
         const ImageFileIndexer& files = cache;
         if (selected >= files.size())
+            return false;
+        // List and View can sit idle before Grid has created the atlas.
+        if (pages.empty() && !grow(renderer))
             return false;
 
         auto freeSlot = [&]() -> size_t
@@ -213,8 +216,8 @@ namespace ifap
             idleUploads.erase(idleUploads.begin());
         }
 
-        // Walk outward from the selection. Bound the search even for folders
-        // with thousands of unsupported or oversized files.
+        // Walk outward from the selection in Grid, List, and View. Bound the
+        // search even for folders with thousands of unsupported files.
         const size_t limit = std::min(idleLimit(), pageLimit * capacity - locations.size());
         while (idleJobs.size() < limit && idleCursor < pageLimit * capacity * 2)
         {
