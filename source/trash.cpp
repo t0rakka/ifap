@@ -122,6 +122,19 @@ namespace ifap
                 remaining.insert(map[index]);
         tags.swap(remaining);
 
+        // Choose a surviving neighbor in display order before compacting list rows.
+        if (mode == Mode::List && map[selected] == IndexRemap::removed)
+        {
+            size_t row = position();
+            while (row + 1 < count && map[fileAt(row)] == IndexRemap::removed)
+                ++row;
+            while (row && map[fileAt(row)] == IndexRemap::removed)
+                --row;
+            selected = fileAt(row);
+        }
+        order.clear();
+        positions.clear();
+
         // Keep the selected file, or advance over deleted neighbors.
         while (selected < map.indices.size() && map[selected] == IndexRemap::removed)
             ++selected;

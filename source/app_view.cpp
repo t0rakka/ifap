@@ -306,6 +306,8 @@ namespace ifap
         {
             const GpuTexture& texture = display->texture;
             request.texture = texture.handle;
+            if (display->gpu_texture_ready)
+                request.orientation = display->orientation;
             request.width = texture.sample_width;
             request.height = texture.sample_height;
             bool ready = display->header_ready.load();
@@ -579,6 +581,11 @@ namespace ifap
             }
             if (button == MOUSEBUTTON_LEFT && count == 1)
             {
+                if (m_browser.clickSort(m_texture_cache))
+                {
+                    requestRedraw();
+                    return;
+                }
                 const size_t index = m_browser.hit();
                 if (m_browser.overPreview() || (m_browser.mode == Mode::Grid && index != size_t(-1)))
                 {
@@ -1139,7 +1146,7 @@ namespace ifap
         {
             std::string filename = indexer[m_current_index];
             std::string title = fmt::format("[{} / {}] {}",
-                m_current_index + 1, indexer.size(), filename);
+                (m_browser.mode == Mode::List ? m_browser.position() : m_current_index) + 1, indexer.size(), filename);
             m_window.setTitle(title);
         }
         else

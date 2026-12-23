@@ -35,7 +35,7 @@ namespace ifap
 
         bool beginFrame(float clear_r, float clear_g, float clear_b, float clear_a);
         void drawImage(const ImageDrawRequest& request);
-        bool drawThumbnail(TextureHandle atlas, TextureHandle source, iris::Rect region, bool premultiplied);
+        bool drawThumbnail(TextureHandle atlas, TextureHandle source, iris::Rect region, bool premultiplied, Orientation orientation);
         void drawSolidRect(int x, int y, int width, int height, float r, float g, float b, float a);
         using Overlay = std::function<void(iris::Widgets&, VkExtent2D)>;
         void endFrame(TextureHandle atlas = 0, int x = -1, int y = -1, const Overlay& overlay = {});

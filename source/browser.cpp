@@ -15,6 +15,8 @@ namespace ifap
         thumbnails.reset();
         scrollbar = {};
         tags.clear();
+        order.clear();
+        positions.clear();
         notice.clear();
         gridRow = targetRow = 0;
         anchorY = -1;
@@ -216,6 +218,60 @@ namespace ifap
         }
     }
 
+    void Browser::sortList(const ImageFileIndexer& files)
+    {
+        const size_t old = position();
+        const size_t offset = old >= firstRow && old - firstRow < size_t(rows) ? old - firstRow : 0;
+        struct Entry
+        {
+            std::string name, type;
+            u64 bytes;
+        };
+        std::vector<Entry> keys;
+        keys.reserve(count);
+        order.resize(count);
+        positions.resize(count);
+        for (size_t i = 0; i < count; ++i)
+        {
+            const auto file = files.source(i);
+            keys.push_back({toLower(file.name), sort == Sort::Type ? toLower(filesystem::getExtension(file.name)) : "", file.bytes});
+            order[i] = i;
+        }
+        std::sort(order.begin(), order.end(), [&](size_t a, size_t b)
+        {
+            const auto& left = keys[a];
+            const auto& right = keys[b];
+            if (sort == Sort::Size && left.bytes != right.bytes)
+                return descending ? left.bytes > right.bytes : left.bytes < right.bytes;
+            if (sort == Sort::Type && left.type != right.type)
+                return descending ? left.type > right.type : left.type < right.type;
+            if (left.name == right.name)
+                return a < b;
+            return sort == Sort::Name && descending ? left.name > right.name : left.name < right.name;
+        });
+        for (size_t row = 0; row < count; ++row)
+            positions[order[row]] = row;
+        firstRow = position() > offset ? position() - offset : 0;
+        reveal = true;
+    }
+
+    bool Browser::clickSort(const ImageFileIndexer& files)
+    {
+        if (mode != Mode::List)
+            return false;
+        for (int i = 0; i < 3; ++i)
+        {
+            if (sortButtons[i].contains(x, y))
+            {
+                descending = sort == Sort(i) ? !descending : Sort(i) == Sort::Size;
+                sort = Sort(i);
+                sortList(files);
+                return true;
+            }
+        }
+        return false;
+    }
+
     size_t Browser::visibleEnd() const
     {
         return std::min(count, (firstRow + rows + (shift != 0)) * columns);
@@ -319,7 +375,7 @@ namespace ifap
         {
             firstRow = size_t(std::llround(scrollbar.offset));
             if (count)
-                selected = std::clamp(selected, firstRow, std::min(count, firstRow + rows) - 1);
+                selected = fileAt(std::clamp(position(), firstRow, std::min(count, firstRow + rows) - 1));
         }
         return true;
     }
@@ -337,7 +393,7 @@ namespace ifap
         wheel %= 60;
         firstRow = size_t(std::clamp<s64>(s64(firstRow) - steps, 0, lastRow()));
         if (count)
-            selected = std::clamp(selected, firstRow, std::min(count, firstRow + rows) - 1);
+            selected = fileAt(std::clamp(position(), firstRow, std::min(count, firstRow + rows) - 1));
         reveal = false;
     }
 
@@ -345,7 +401,7 @@ namespace ifap
     {
         if (!count)
             return;
-        s64 next = selected;
+        s64 next = position();
         switch (key)
         {
             case KEYCODE_LEFT:
@@ -366,7 +422,7 @@ namespace ifap
                     next -= columns;
                 break;
             case KEYCODE_DOWN:
-                if (selected + columns < count)
+                if (next + columns < s64(count))
                     next += columns;
                 break;
             case KEYCODE_PAGE_UP:   next -= rows * columns; break;
@@ -375,7 +431,7 @@ namespace ifap
             case KEYCODE_END: next = count - 1; break;
             default: return;
         }
-        selected = size_t(std::clamp<s64>(next, 0, count - 1));
+        selected = fileAt(size_t(std::clamp<s64>(next, 0, count - 1)));
         reveal = true;
     }
 
@@ -400,7 +456,7 @@ namespace ifap
         if (mode == Mode::View || !area.contains(x, y) || !cellWidth || !cellHeight)
             return size_t(-1);
         const size_t index = (firstRow + (y - area.y + shift) / cellHeight) * columns + (x - area.x) / cellWidth;
-        return index < count ? index : size_t(-1);
+        return index < count ? fileAt(index) : size_t(-1);
     }
 
     int Browser::tab() const
@@ -456,7 +512,11 @@ namespace ifap
     {
         const ImageFileIndexer& files = cache;
         scale = dpi;
+        const bool scanning = files.isRunning();
         count = files.size();
+        // Keep newly discovered files usable while scanning. Sort once at completion.
+        if (mode == Mode::List && !scanning && order.size() != count)
+            sortList(files);
         if (showWelcome() && !welcomeLoaded)
         {
             using namespace mango;
@@ -508,7 +568,7 @@ namespace ifap
         }
         else if (reveal || oldColumns != columns || oldRows != rows)
         {
-            const size_t row = selected / columns;
+            const size_t row = position() / columns;
             if (row <= firstRow)
                 firstRow = row;
             if (row >= firstRow + rows)
@@ -717,6 +777,24 @@ namespace ifap
             summary += "     ·     Ctrl + Delete   Move tagged files to trash";
         smaller = larger = {};
         int summaryEnd = width - px(12);
+        if (mode == Mode::List)
+        {
+            const char* names[] = {"Name", "Size", "Type"};
+            const int w = std::clamp((width - px(356)) / 3, 0, px(82));
+            for (int i = 0; i < 3; ++i)
+            {
+                const bool active = sort == Sort(i);
+                auto& button = sortButtons[i];
+                button = {};
+                if (w < px(52))
+                    continue;
+                button = {width - px(12) - (3 - i) * w, px(11), w - px(3), px(30)};
+                const char* arrow = active ? (descending ? " ↓" : " ↑") : "";
+                ui.button(button, fmt::format("{}{}", names[i], arrow), active, true, 12);
+            }
+            if (sortButtons[0].w)
+                summaryEnd = sortButtons[0].x - px(8);
+        }
         if (mode == Mode::Grid && width >= px(422))
         {
             const char* sizes[] = { "Small", "Medium", "Large" };
@@ -751,9 +829,10 @@ namespace ifap
         const bool small = grid && gridSize == 0;
         const int pad = px(small ? 3 : grid && gridSize == 2 ? 8 : 5);
         const size_t end = visibleEnd();
-        for (size_t i = firstRow * columns; i < end; ++i)
+        for (size_t row = firstRow * columns; row < end; ++row)
         {
-            Rect r = cell(i);
+            const size_t i = fileAt(row);
+            Rect r = cell(row);
             const bool tagged = tags.contains(i);
             const bool current = i == selected;
             const auto background = tagged ? c.yellow : grid ? c.ink : current ? c.hover : c.panel;
@@ -783,7 +862,7 @@ namespace ifap
             }
             else
             {
-                ui.label(r.x + pad, r.y + r.h / 2, fmt::format("{}", i + 1), tagged ? ink : c.muted, 11);
+                ui.label(r.x + pad, r.y + r.h / 2, fmt::format("{}", row + 1), tagged ? ink : c.muted, 11);
                 ui.caption({ r.x + px(50), r.y, r.w - px(60), r.h }, name, ink);
             }
         }

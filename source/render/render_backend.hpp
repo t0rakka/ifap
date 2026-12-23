@@ -51,6 +51,14 @@ namespace ifap
 
     using TextureHandle = uint64_t;
 
+    // Map display coordinates back to stored pixels. Swap first, then reflect.
+    struct Orientation
+    {
+        bool transpose = false;
+        bool flipX = false;
+        bool flipY = false;
+    };
+
     struct GpuTexture
     {
         TextureHandle handle = 0;
@@ -70,6 +78,7 @@ namespace ifap
 
     struct ImageDrawRequest
     {
+        Orientation orientation;
         TextureHandle texture = 0;
         int width = 0;
         int height = 0;

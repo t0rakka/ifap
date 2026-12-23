@@ -39,6 +39,7 @@ namespace ifap
             if (!header || header.width <= 0 || header.height <= 0)
                 return {};
 
+            const auto orientation = readOrientation(decoder);
             ImageDecodeOptions options;
             options.multithread = false;
             if (data.size >= 2 && data.address[0] == 0xff && data.address[1] == 0xd8 && !header.format.isFloat())
@@ -68,17 +69,26 @@ namespace ifap
 
             // Bound the color conversion cost. Average four taps in linear light.
             const int size = std::min(side, std::max(w, h));
-            const int tw = std::max(1, int(s64(w) * size / std::max(w, h)));
-            const int th = std::max(1, int(s64(h) * size / std::max(w, h)));
+            int tw = std::max(1, int(s64(w) * size / std::max(w, h)));
+            int th = std::max(1, int(s64(h) * size / std::max(w, h)));
+            if (orientation.transpose)
+            {
+                std::swap(tw, th);
+                std::swap(header.width, header.height);
+            }
             Bitmap samples(tw * 2, th * 2, fmt);
             for (int y = 0; y < samples.height; ++y)
             {
                 if (stop.stop_requested())
                     return {};
-                const int sy = int((2LL * y + 1) * h / (2 * samples.height));
+                const int v = int((2LL * y + 1) * (orientation.transpose ? w : h) / (2 * samples.height));
                 for (int x = 0; x < samples.width; ++x)
                 {
-                    const int sx = int((2LL * x + 1) * w / (2 * samples.width));
+                    const int u = int((2LL * x + 1) * (orientation.transpose ? h : w) / (2 * samples.width));
+                    int sx = orientation.transpose ? v : u;
+                    int sy = orientation.transpose ? u : v;
+                    if (orientation.flipX) sx = w - 1 - sx;
+                    if (orientation.flipY) sy = h - 1 - sy;
                     std::memcpy(samples.address(x, y), source.address(sx, sy), fmt.bits / 8);
                 }
             }
@@ -524,7 +534,7 @@ namespace ifap
                 region.w = std::max(1, int(s64(image.sample_width) * side / longest));
                 region.h = std::max(1, int(s64(image.sample_height) * side / longest));
                 if (!renderer.drawThumbnail(pages[n / capacity], image.handle, region,
-                                            task->header_ready.load() && task->premultiplied))
+                                            task->header_ready.load() && task->premultiplied, task->orientation))
                 {
                     task->thumbnailPending = true;
                     break;

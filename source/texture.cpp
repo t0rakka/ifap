@@ -47,10 +47,10 @@ namespace ifap
                 path += fmt::format(" ({})", r.fallback_reason);
             }
 
-            std::string size = fmt::format("{} x {}", info.source_width, info.source_height);
+            std::string size = fmt::format("{} x {}", task.texture.width, task.texture.height);
             if (r.downscaled)
             {
-                size += fmt::format(" -> {} x {}", info.width, info.height);
+                size += fmt::format(" -> {} x {}", task.texture.sample_width, task.texture.sample_height);
             }
 
             const double mp = double(info.source_width) * double(info.source_height) / 1e6;
@@ -378,6 +378,7 @@ namespace ifap
             const auto header = decoder.header();
             task->premultiplied = header.premultiplied || header.format.isPreMultiplied();
             task->details = decoder.inspect();
+            task->orientation = readOrientation(decoder);
             task->hasAlpha = header.alpha || task->details.alpha || task->premultiplied;
             auto ext = detectImageFormatExtension(data);
             if (ext.empty())
@@ -407,6 +408,8 @@ namespace ifap
             task->decode_handle = texture.handle;
             task->header_width = int(texture.info.source_width);
             task->header_height = int(texture.info.source_height);
+            if (task->orientation.transpose)
+                std::swap(task->header_width, task->header_height);
             // Source dimensions describe the photo, not necessarily its VkImage.
             const auto format = texture.info.format;
             const size_t bpp = format == VK_FORMAT_R32G32B32A32_SFLOAT ? 16 :
@@ -470,6 +473,11 @@ namespace ifap
         texture.height = int(result.info.source_height);
         texture.sample_width = int(result.info.width);
         texture.sample_height = int(result.info.height);
+        if (task->orientation.transpose)
+        {
+            std::swap(texture.width, texture.height);
+            std::swap(texture.sample_width, texture.sample_height);
+        }
         texture.format = toPixelFormat(result.info.format);
         texture.linear = result.info.linear;
         texture.needs_tonemap = result.info.needs_tonemap;

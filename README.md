@@ -45,9 +45,15 @@ image-only display and the previous workspace, independently of fullscreen.
   the same cached thumbnails at each size.
   Press Space to toggle its tag. Click the tile or press V to open it in View.
 - **List** previews the file selected by keyboard or by clicking a filename.
+  Sort by **Name**, **Size** or **Type** (extension). Click the active button
+  again to reverse the order. The selected file stays visible and tags follow
+  their files. Sorting applies only to List.
   The filename and file size appear below the preview. Click it to open the image in View. Hold an arrow key or Page Up/Down to repeat.
   When scrolling would hide the selection, the nearest visible row becomes
   active. Space toggles the active tag and advances one row, stopping at the end.
+
+All three modes honor EXIF orientation, including mirrored photos. Pixel
+dimensions follow the displayed orientation. Original files stay unchanged.
 
 View, List and Grid share decoded textures. Their soft budget is 37.5% of
 the largest Vulkan device-local heap, between 512 MiB and 12 GiB. If the

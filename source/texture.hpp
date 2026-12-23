@@ -30,6 +30,16 @@ namespace ifap
     using namespace mango::filesystem;
     using namespace mango::image;
 
+    inline Orientation readOrientation(ImageDecoder& decoder)
+    {
+        const auto data = decoder.exif();
+        if (!data.size)
+            return {};
+        const auto code = Exif(data).Orientation;
+        return {code >= 5 && code <= 8, code == 2 || code == 3 || code == 7 || code == 8,
+                code == 3 || code == 4 || code == 6 || code == 7};
+    }
+
     enum class PrepareState
     {
         Preparing,  // file read or decode in flight
@@ -56,6 +66,7 @@ namespace ifap
         size_t file_bytes = 0;
         double read_ms = 0;
         ImageInspect details;
+        Orientation orientation;
         bool premultiplied = false;
         bool hasAlpha = false;
         int header_width = 0;

@@ -19,5 +19,8 @@ layout(push_constant) uniform Push
 void main()
 {
     texcoord = inPosition * vec2(0.5, 0.5) + vec2(0.5);
+    if ((pc.flags & 64) != 0) texcoord = texcoord.yx;
+    if ((pc.flags & 128) != 0) texcoord.x = 1.0 - texcoord.x;
+    if ((pc.flags & 256) != 0) texcoord.y = 1.0 - texcoord.y;
     gl_Position = vec4((inPosition + pc.uTransform.xy) * pc.uTransform.zw, 0.0, 1.0);
 }

@@ -1900,10 +1900,14 @@ namespace ifap
         push.transform[3] = request.scale.y;
         push.texScale[0] = 1.0f / float(std::max(1, request.width));
         push.texScale[1] = 1.0f / float(std::max(1, request.height));
+        if (request.orientation.transpose)
+            std::swap(push.texScale[0], push.texScale[1]);
         push.filterMode = int(request.filter);
         push.flags = (request.showAlpha ? 1 : 0) | (request.checker ? 2 : 0) |
                      (request.premultiplied ? 4 : 0) | (request.hasAlpha ? 8 : 0);
         push.checkerSize = std::max(1.0f, std::round(12.0f * m_window.getContentScale()));
+        push.flags |= (request.orientation.transpose ? 64 : 0) |
+                      (request.orientation.flipX ? 128 : 0) | (request.orientation.flipY ? 256 : 0);
         push.opacity = request.opacity;
         push.gain = std::exp2(request.adjustments.exposure);
         push.sharpen = request.adjustments.sharpen;
@@ -1985,6 +1989,7 @@ namespace ifap
         vkCmdDraw(commandBuffer, 4, 1, 0, 0);
         if (histogram)
         {
+            push.flags &= ~(64 | 128 | 256); // Histogram uses the same vertex shader.
             push.accent[0] = theme::accent.x;
             push.accent[1] = theme::accent.y;
             push.accent[2] = theme::accent.z;
@@ -2058,13 +2063,14 @@ namespace ifap
         transition(scratch, src, read);
     }
 
-    bool VKRenderer::drawThumbnail(TextureHandle atlas, TextureHandle source, iris::Rect region, bool premultiplied)
+    bool VKRenderer::drawThumbnail(TextureHandle atlas, TextureHandle source, iris::Rect region, bool premultiplied, Orientation orientation)
     {
         auto* target = m_impl->getTexture(atlas);
         if (!target || target->format != PixelFormat::RGBA16F || m_impl->m_processing_rendering_active)
             return false;
         ImageDrawRequest request;
         request.texture = source;
+        request.orientation = orientation;
         request.premultiplied = premultiplied;
         request.scale = float32x2(1.0f);
         request.translate = float32x2(0.0f);

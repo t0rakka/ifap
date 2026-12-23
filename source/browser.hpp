@@ -17,6 +17,14 @@ namespace ifap
         bool welcomeLoaded = false;
         iris::Rect instructionBox {};
         std::unordered_set<size_t> tags;
+        // List rows are a permutation. Selection, tags and caches always use file indices.
+        enum class Sort { Name, Size, Type };
+        Sort sort = Sort::Name;
+        bool descending = false;
+        iris::Rect sortButtons[3] {};
+        std::vector<size_t> order, positions;
+        void sortList(const ImageFileIndexer& files);
+        size_t fileAt(size_t row) const { return mode == Mode::List && row < order.size() ? order[row] : row; }
         size_t firstRow = 0;
         size_t count = 0;
         int wheel = 0;
@@ -64,6 +72,8 @@ namespace ifap
         int x = -1;
         int y = -1;
 
+        size_t position() const { return mode == Mode::List && selected < positions.size() ? positions[selected] : selected; }
+        bool clickSort(const ImageFileIndexer& files);
         void reset(size_t index);
         void interruptIdle() { thumbnails.interrupt(); }
         bool warmGrid(VKRenderer& renderer, const TextureCache& cache) { return thumbnails.warm(renderer, cache, selected); }
