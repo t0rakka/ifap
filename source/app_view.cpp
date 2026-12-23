@@ -1013,7 +1013,8 @@ namespace ifap
         else if (files.isRunning())
             m_window.requestFrameIn(0.060);
 
-        const bool frame_active = m_renderer.beginFrame(theme::background, theme::background, theme::background, 1.0f);
+        const float background = m_browser.showWelcome() ? 0.0f : theme::background;
+        const bool frame_active = m_renderer.beginFrame(background, background, background, 1.0f);
 
         if (frame_active && (beforeWidth != m_renderer.swapchainWidth() || beforeHeight != m_renderer.swapchainHeight()))
             requestRedraw();
@@ -1025,7 +1026,9 @@ namespace ifap
         bool hdr = false;
         PreviewState preview = PreviewState::Pending;
         m_overview = {};
-        if (frame_active && m_browser.mode != Mode::Grid)
+        if (frame_active && m_browser.showWelcome())
+            m_browser.drawWelcome(m_renderer);
+        else if (frame_active && m_browser.mode != Mode::Grid)
         {
             ImageDrawRequest request = makeDrawRequest();
             hdr = request.needs_tonemap;

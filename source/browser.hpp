@@ -13,6 +13,9 @@ namespace ifap
     class Browser
     {
         Thumbnails thumbnails;
+        ImageDrawRequest welcome;
+        bool welcomeLoaded = false;
+        iris::Rect instructionBox {};
         std::unordered_set<size_t> tags;
         size_t firstRow = 0;
         size_t count = 0;
@@ -99,6 +102,8 @@ namespace ifap
         }
         TextureHandle atlas() const { return mode == Mode::Grid ? thumbnails.texture() : 0; }
         bool prepare(VKRenderer& renderer, TextureCache& cache, float dpi);
+        bool showWelcome() const { return !count && mode != Mode::View; }
+        void drawWelcome(VKRenderer& renderer);
         bool drawThumbnails(VKRenderer& renderer, const TextureCache& cache) { return thumbnails.draw(renderer, cache); }
         void draw(iris::Widgets& ui, VkExtent2D extent, const ImageFileIndexer& files,
                   const ViewOptions& options, float zoom, const DecodeTask* current, PreviewState previewState, bool graphEnabled, bool hdr);

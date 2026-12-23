@@ -1,4 +1,7 @@
 #include "browser.hpp"
+#include "assets.hpp"
+#include "theme.hpp"
+#include <mango/filesystem/file.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -429,11 +432,50 @@ namespace ifap
         return -1;
     }
 
+    void Browser::drawWelcome(VKRenderer& renderer)
+    {
+        const int width = renderer.swapchainWidth();
+        const int height = renderer.swapchainHeight();
+        const Rect content {0, area.y, width, area.h};
+        const Rect art = content.fit(welcome.width, welcome.height);
+        if (welcome.texture && art.w && art.h)
+        {
+            welcome.viewport = {float(art.x), float(art.y), float(art.w), float(art.h), 0, 1};
+            renderer.drawImage(welcome);
+        }
+
+        // Leave the wordmark clear and place the instructions across the horizon.
+        const int w = std::min(int(340 * scale), width - int(24 * scale));
+        const int h = std::min(int(52 * scale), content.h / 3);
+        const int y = content.y + int(content.h * 0.78f) - h / 2;
+        instructionBox = {(width - w) / 2, y, w, h};
+        renderer.drawSolidRect(instructionBox.x, height - y - h, w, h, 0.009f, 0.010f, 0.018f, 0.84f);
+    }
+
     bool Browser::prepare(VKRenderer& renderer, TextureCache& cache, float dpi)
     {
         const ImageFileIndexer& files = cache;
         scale = dpi;
         count = files.size();
+        if (showWelcome() && !welcomeLoaded)
+        {
+            using namespace mango;
+            welcomeLoaded = true;
+            try
+            {
+                const image::Format format(32, image::Format::UNORM, image::Format::RGBA, 8, 8, 8, 8);
+                image::Bitmap bitmap(filesystem::File(assets::data(), theme::welcomeImage), format);
+                welcome.width = bitmap.width;
+                welcome.height = bitmap.height;
+                welcome.scale = float32x2(1.0f);
+                welcome.translate = float32x2(0.0f);
+                welcome.texture = renderer.createTexture(bitmap.width, bitmap.height, PixelFormat::RGBA8_SRGB, bitmap.image);
+            }
+            catch (const std::exception& e)
+            {
+                printLine(Print::Warning, "Welcome image: {}", e.what());
+            }
+        }
         if (mode != Mode::Grid)
             thumbnails.update(renderer, cache, selected);
         if (mode == Mode::View)
@@ -699,7 +741,12 @@ namespace ifap
         auto& canvas = ui.canvas;
         const bool grid = mode == Mode::Grid;
         if (!count)
-            ui.label(width / 2, height / 2, "Drop an image, folder or archive", c.muted, 16, true);
+        {
+            canvas.preview({0, 0, width, height}, extent);
+            const Rect box = instructionBox;
+            ui.label(width / 2, box.y + box.h / 2, "Drop an image, folder or archive",
+                     c.white, std::clamp(int(box.w / (19 * scale)), 10, 16), true);
+        }
 
         const bool small = grid && gridSize == 0;
         const int pad = px(small ? 3 : grid && gridSize == 2 ? 8 : 5);

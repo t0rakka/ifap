@@ -23,6 +23,7 @@ namespace ifap::theme
         colors.disabledField = colors.lavender * 0.22f + colors.panel * 0.78f;
     }
 
+    inline constexpr const char* welcomeImage = "icons/ifap.jpg";
     inline constexpr const char* fontFile = "fonts/IBMPlexSans-Regular.ttf";
     inline constexpr const char* iconFiles[] = {
         "icons/nearest.png",
