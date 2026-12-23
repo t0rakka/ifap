@@ -480,19 +480,26 @@ namespace ifap
         requestRedraw();
     }
 
+    bool AppView::scrollInput(iris::Scrollbar::Event event)
+    {
+        if (!m_browser.scrollInput(event))
+            return false;
+        if (m_browser.mode == Mode::List && m_browser.selected != m_current_index)
+            commitNavigation(m_browser.selected);
+        requestRedraw();
+        return true;
+    }
+
     void AppView::onMouseMove(int x, int y)
     {
         auto overControl = [&] {
-            return m_browser.tab() >= 0 || m_browser.filter() >= 0 ||
+            return m_browser.overScrollbar() || m_browser.tab() >= 0 || m_browser.filter() >= 0 ||
                    m_browser.control() != KEYCODE_NONE || m_browser.overGraph() || m_browser.overAdjustments();
         };
         bool wasOverControl = overControl();
         m_browser.point(x, y);
-        if (m_browser.scrollDrag())
-        {
-            requestRedraw();
+        if (scrollInput(iris::Scrollbar::Event::Move))
             return;
-        }
         if (wasOverControl || m_browser.mode == Mode::Grid || overControl())
             requestRedraw();
         if (m_browser.mode != Mode::View)
@@ -526,8 +533,10 @@ namespace ifap
             mode(m_browser.backTarget());
             return;
         }
-        if (m_browser.scrollMouse(button, count) ||
-            m_browser.gridSizeMouse(button, count, button == MOUSEBUTTON_WHEEL && m_window.isKeyPressed(KEYCODE_CONTROL)) ||
+        if (button == MOUSEBUTTON_LEFT &&
+            scrollInput(count > 0 ? iris::Scrollbar::Event::Press : iris::Scrollbar::Event::Release))
+            return;
+        if (m_browser.gridSizeMouse(button, count, button == MOUSEBUTTON_WHEEL && m_window.isKeyPressed(KEYCODE_CONTROL)) ||
             m_browser.adjust(m_options, button, count))
         {
             requestRedraw();

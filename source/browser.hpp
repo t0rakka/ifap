@@ -45,10 +45,7 @@ namespace ifap
         int sidebarOffset = 0;
         int sidebarLimit = 0;
         iris::Rect sidebar {};
-        iris::Scrollbar filesScroll {};
-        iris::Scrollbar sidebarScroll {};
-        void placeScrollbars(int width);
-        void applyScroll(float position);
+        iris::Scrollbar scrollbar {};
         void drawAdjustments(iris::Widgets& ui, iris::Rect image, int height, const ViewOptions& options, bool hdr);
         iris::Rect tabs[3] {};
         iris::Rect filters[5] {};
@@ -78,8 +75,8 @@ namespace ifap
         iris::Rect viewport(int width, int height, float dpi) const;
         bool trashTagged(TextureCache& cache);
         void scroll(int delta);
-        bool scrollMouse(MouseButton button, int count);
-        bool scrollDrag();
+        bool overScrollbar() const { return visible() && scrollbar.hot(x, y); }
+        bool scrollInput(iris::Scrollbar::Event event);
         bool gridSizeKey(Keycode key);
         bool gridSizeMouse(MouseButton button, int count, bool control);
         void step(Keycode key);

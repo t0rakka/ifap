@@ -75,6 +75,7 @@ namespace ifap
         Keycode m_browserKey = KEYCODE_NONE;
         u64 m_browserRepeatAt = 0;
         void stepBrowser(Keycode code);
+        bool scrollInput(iris::Scrollbar::Event event);
         void mode(Mode next, bool toggle = false);
         iris::Rect viewport() const;
 
