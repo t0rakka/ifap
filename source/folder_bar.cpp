@@ -62,10 +62,18 @@ namespace ifap
         theme::toggle(ui, scope, "Recursive", theme::seafoam, options.recursive, true);
         hidden = {scope.x - px(88), scope.y, px(84), scope.h};
         theme::toggle(ui, hidden, "Hidden", theme::seafoam, options.showHidden, true);
-        const int available = hidden.x - px(24);
+        up = {};
+        int left = px(14);
+        if (!path.empty() && hidden.x >= px(80))
+        {
+            up = {left, scope.y, px(56), scope.h};
+            theme::button(ui, up, "↑ Up", theme::sky, false, !parent.empty(), 13);
+            left += up.w + px(8);
+        }
+        const int available = hidden.x - left - px(10);
         if (path.empty())
         {
-            ui.caption({px(14), scope.y, available, scope.h}, "O   Browse working directory", c.muted, 13);
+            ui.caption({left, scope.y, available, scope.h}, "O   Browse working directory", c.muted, 13);
             return;
         }
         // Keep the current folder visible when the parent path is long.
@@ -78,7 +86,7 @@ namespace ifap
                 break;
             tail.remove_prefix(slash + 1);
         }
-        ui.caption({px(14), scope.y, available, scope.h},
+        ui.caption({left, scope.y, available, scope.h},
                    tail.size() == path.size() ? path : "…/" + std::string(tail), c.white, 13);
     }
 

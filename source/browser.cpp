@@ -641,7 +641,7 @@ namespace ifap
         // Start at the top when folders alone fill the first screen.
         if (justListed && !folders.selected && selected == 0 && !firstRow && folders.size() >= size_t(rows * columns))
             folders.selected = 0;
-        cellWidth = grid ? w / columns : std::min(px(420), w * 2 / 5);
+        cellWidth = grid ? w / columns : std::min(px(500), w * 9 / 20);
         cellHeight = h / rows;
         area = { px(14), px(102), cellWidth * columns, cellHeight * rows };
         if (!grid && folders.selected && !folders.isParent(*folders.selected))
@@ -692,6 +692,17 @@ namespace ifap
         return loading || gridRow != targetRow;
     }
 
+    bool Browser::warmGrid(VKRenderer& renderer, const TextureCache& cache)
+    {
+        std::vector<size_t> visible;
+        if (mode == Mode::List)
+        {
+            for (size_t row = std::max(firstRow, folders.size()); row < visibleEnd(); ++row)
+                visible.push_back(fileAt(row - folders.size()));
+        }
+        return thumbnails.warm(renderer, cache, selected, visible);
+    }
+
     static std::string fileSize(u64 bytes)
     {
         if (bytes < 1024)
@@ -701,6 +712,119 @@ namespace ifap
         if (bytes < (1ull << 30))
             return fmt::format("{:.2f} MiB", bytes / 1048576.0);
         return fmt::format("{:.2f} GiB", bytes / 1073741824.0);
+    }
+
+    // Both replaceable badges use a 88 × 40 canvas.
+    static int badgeWidth(int height)
+    {
+        return (height * 88 + 20) / 40;
+    }
+
+    static int badgeLabelWidth(iris::Widgets& ui, int height, const std::string& label)
+    {
+        return badgeWidth(height) + ui.px(10 + int(label.size()) * 6);
+    }
+
+    static void badge(iris::Widgets& ui, Rect r, size_t icon, const std::string& label, bool overlay, int textOffset = 6)
+    {
+        if (overlay)
+            ui.canvas.draw(r, ui.colors.ink);
+        const int inset = ui.px(1);
+        const int height = r.h - 2 * inset;
+        const int width = badgeWidth(height);
+        ui.canvas.icon({r.x + inset, r.y + inset, width, height}, icon);
+        const int offset = width + ui.px(textOffset);
+        Rect text {r.x + offset, r.y, r.w - offset - ui.px(3), r.h};
+        const auto color = icon == theme::hdrIcon ? theme::butter : theme::seafoam;
+        // Keep the sampling path readable on narrower grid tiles.
+        const auto path = label.find(" (");
+        if (overlay && path != std::string::npos && r.w < badgeLabelWidth(ui, r.h, label))
+        {
+            const std::string_view value = label;
+            text.h /= 2;
+            ui.caption(text, value.substr(0, path), color, 12);
+            text.y += text.h;
+            ui.caption(text, value.substr(path + 1), color, 11);
+        }
+        else
+            ui.caption(text, label, color, 12);
+    }
+
+    static void badgeIcons(iris::Widgets& ui, Rect r, const ImageBadges& badges)
+    {
+        const int gap = ui.px(4);
+        const int count = badges.rows();
+        if (!count || r.w <= gap * count)
+            return;
+        const int width = std::min(badgeWidth(r.h), r.w / count - gap);
+        const int height = (width * 40 + 44) / 88;
+        const int y = r.y + (r.h - height) / 2;
+        int x = r.x;
+        if (!badges.blocks.empty())
+        {
+            ui.canvas.icon({x, y, width, height}, theme::blocksIcon);
+            x += width + gap;
+        }
+        if (!badges.hdr.empty())
+            ui.canvas.icon({x, y, width, height}, theme::hdrIcon);
+    }
+
+    static int listIndexWidth(iris::Widgets& ui, size_t count)
+    {
+        int digits = 1;
+        for (; count >= 10; count /= 10)
+            ++digits;
+        return ui.px(10 + 7 * digits);
+    }
+
+    static void listCaption(iris::Widgets& ui, Rect r, int indexWidth, const ImageBadges* badges,
+                            std::string_view name, iris::Color ink)
+    {
+        const int left = r.x + indexWidth;
+        const int available = r.w - indexWidth - ui.px(6);
+        // Reserve both slots even before the thumbnail metadata arrives.
+        const int height = std::min(r.h, ui.px(15));
+        const int slots = 2 * (badgeWidth(height) + ui.px(4));
+        const bool showBadges = available >= slots + ui.px(60);
+        const int column = showBadges ? slots : std::max(0, ui.px(38) - indexWidth);
+        if (showBadges && badges)
+            badgeIcons(ui, {left, r.y + (r.h - height) / 2, column, height}, *badges);
+        ui.caption({left + column, r.y, available - column, r.h}, name, ink);
+    }
+
+    static void photoBadges(iris::Widgets& ui, Rect photo, const ImageBadges* badges,
+                            bool small = false, Rect clip = {})
+    {
+        if (!badges || !badges->rows())
+            return;
+        const int pad = ui.px(4);
+        const int height = ui.px(small ? 24 : 28);
+        if (photo.h < height + 2 * pad)
+            return;
+        const int row = height + 2 * ui.px(1);
+        const int gap = ui.px(2);
+        const int stack = (row + gap) * badges->rows() - gap;
+        // Anchor grid badges above the filename. The list preview keeps its
+        // top-left overlay. Text is composited last, outside the canvas clip.
+        const bool grid = clip.h > 0;
+        const int bottom = photo.y + photo.h;
+        int y = grid ? bottom - stack : photo.y + pad;
+        const bool clipped = grid && (y < clip.y || bottom > clip.y + clip.h);
+        if (small || clipped || photo.w < ui.px(175) || stack + 2 * pad > photo.h)
+        {
+            badgeIcons(ui, {photo.x + pad, grid ? bottom - height : y, photo.w - pad, height}, *badges);
+            return;
+        }
+        auto draw = [&](size_t icon, const std::string& text)
+        {
+            if (text.empty())
+                return;
+            const int width = std::min(photo.w - 2 * pad, badgeLabelWidth(ui, row, text));
+            badge(ui, {photo.x + pad, y, width, row}, icon, text, true, grid ? 3 : 6);
+            y += row + gap;
+        };
+        draw(theme::blocksIcon, badges->blocks);
+        draw(theme::hdrIcon, badges->hdr);
     }
 
     static void fileInfo(iris::Widgets& ui, int width, int height, int y, const std::string& name, const DecodeTask* task, bool swapAxes)
@@ -728,13 +852,22 @@ namespace ifap
             y += px(19);
         };
 
-        line("FILE", c.muted, 11);
         line(filesystem::removePath(name), c.white, 13);
         if (!task || task->source.name != name || !task->header_ready.load())
         {
             line(task && task->prepare_state == PrepareState::Failed ? "Unavailable" : "Loading…", c.muted, 12);
             return;
         }
+        auto detailBadge = [&](size_t icon, const std::string& label)
+        {
+            if (label.empty())
+                return;
+            if (y >= px(52) && y + px(22) <= height - px(34))
+                badge(ui, {left, y, width - 2 * left, px(22)}, icon, label, false);
+            y += px(23);
+        };
+        detailBadge(theme::blocksIcon, task->badges.blocks);
+        detailBadge(theme::hdrIcon, task->badges.hdr);
         const auto& info = task->details;
         field("Size", fileSize(task->file_bytes));
         int w = task->header_width, h = task->header_height;
@@ -744,8 +877,14 @@ namespace ifap
         if (!info)
             return;
         field("Format", info.format);
-        if (!info.encoding.empty())
-            line(info.encoding, c.white, 12);
+        std::string_view encoding = info.encoding;
+        // The badge already identifies the block encoding. Basis describes
+        // the source before transcoding and can differ from the GPU format.
+        if (encoding == info.format || (!task->badges.blocks.empty() && !encoding.starts_with("Basis ")))
+            encoding = {};
+        else if (!info.format.empty() && encoding.starts_with(info.format) && encoding[info.format.size()] == ' ')
+            encoding.remove_prefix(info.format.size() + 1);
+        field("Encoding", encoding);
         field("Chroma", info.chroma_subsampling);
         if (info.lossless != InspectTriState::Unknown)
             field("Lossless", info.lossless == InspectTriState::Yes ? "Yes" : "No");
@@ -777,10 +916,11 @@ namespace ifap
             drawAdjustments(ui, image, height, options, hdr);
             canvas.draw({ 0, 0, image.x, height }, c.panel);
             const int gap = px(6);
-            const int fixedHeight = px(82) + px(32) + 4 * px(29) + 3 * gap + pad + 14 * px(19) + px(6) + px(36);
+            const int badgeHeight = current ? current->badges.rows() * px(23) : 0;
+            const int fixedHeight = badgeHeight + px(82) + px(32) + 4 * px(29) + 3 * gap + pad + 13 * px(19) + px(6) + px(36);
             const int row = std::clamp((height - fixedHeight) / 6, px(30), px(40));
             sidebar = {0, px(52), image.x, std::max(0, height - px(52))};
-            // Reserve room for all 14 file and color rows, including optional fields.
+            // Reserve room for all 13 file and color rows, including optional fields.
             const int content = fixedHeight + 6 * row;
             sidebarLimit = std::max(0, content - height);
             sidebarOffset = std::min(sidebarOffset, sidebarLimit);
@@ -857,7 +997,7 @@ namespace ifap
 
         if (mode != Mode::View)
         {
-            drawFiles(ui, extent, files, previewState);
+            drawFiles(ui, extent, files, previewState, current);
             folders.draw(ui, width);
         }
 
@@ -865,7 +1005,7 @@ namespace ifap
         canvas.draw({ px(15), px(16), px(4), px(20) }, c.yellow);
         ui.label(px(27), px(26), "iFap", c.white, 19);
         const char* labels[] = { "View", "Grid", "List" };
-        const char* backLabels[] = { "← View", "← Grid", "← List" };
+        const char* backLabels[] = { "→| View", "→| Grid", "→| List" };
         const int back = int(backTarget());
         const int tabWidth = std::max(0, std::min(px(86), (width - px(94)) / 3));
         for (int i = 0; i < 3; ++i)
@@ -879,7 +1019,7 @@ namespace ifap
         {
             if (zoom > 0)
                 summary += fmt::format("     ·     {:.1f}%", zoom * 100);
-            summary += fmt::format("     ·     Backspace   Return to {}", labels[back]);
+            summary += fmt::format("     ·     Tab   Return to {}", labels[back]);
         }
         else if (!notice.empty())
             summary += "     ·     " + notice;
@@ -917,11 +1057,32 @@ namespace ifap
                 ui.label(larger.x - gap / 2, px(26), sizes[gridSize], c.white, 13, true);
             summaryEnd = smaller.x - px(8);
         }
+        // Small cells keep their image area. Expand the selected tile's
+        // badges here when the header has room.
+        if (mode == Mode::Grid && gridSize == 0 && !folders.selected && notice.empty())
+        {
+            if (auto badges = thumbnails.badges(selected))
+            {
+                auto expand = [&](size_t icon, const std::string& text)
+                {
+                    if (text.empty())
+                        return;
+                    const int w = badgeLabelWidth(ui, px(24), text);
+                    if (summaryEnd - w >= px(362))
+                    {
+                        summaryEnd -= w;
+                        badge(ui, {summaryEnd, px(14), w, px(24)}, icon, text, false, 3);
+                    }
+                };
+                expand(theme::blocksIcon, badges->blocks);
+                expand(theme::hdrIcon, badges->hdr);
+            }
+        }
         ui.caption({px(362), 0, summaryEnd - px(362), px(52)}, summary,
                    tags.empty() && notice.empty() ? c.muted : c.yellow);
     }
 
-    void Browser::drawFiles(iris::Widgets& ui, VkExtent2D extent, const ImageFileIndexer& files, PreviewState previewState)
+    void Browser::drawFiles(iris::Widgets& ui, VkExtent2D extent, const ImageFileIndexer& files, PreviewState previewState, const DecodeTask* task)
     {
         const int width = int(extent.width), height = int(extent.height);
         auto px = [&](int n) { return ui.px(n); };
@@ -942,9 +1103,16 @@ namespace ifap
                      folders.children ? "No images or subfolders." : "Cannot read folder",
                      c.muted, 14, true);
         }
+        auto badgesFor = [&](size_t index) -> const ImageBadges*
+        {
+            if (task && task->index == index && task->gpu_texture_ready)
+                return &task->badges;
+            return thumbnails.badges(index);
+        };
         const bool small = grid && gridSize == 0;
         const int pad = px(small ? 3 : grid && gridSize == 2 ? 8 : 5);
         const size_t end = visibleEnd();
+        const int indexWidth = grid ? 0 : listIndexWidth(ui, count);
         for (size_t row = firstRow * columns; row < end; ++row)
         {
             const bool folder = row < folders.size();
@@ -971,14 +1139,18 @@ namespace ifap
                 if (folder)
                     folders.drawIcon(ui, photo, row);
                 else if (region && region->w)
+                {
                     canvas.atlas(photo, *region);
+                    photoBadges(ui, photo, badgesFor(i), small, area);
+                }
                 else if (photo.y + photo.h / 2 >= area.y && photo.y + photo.h / 2 < area.y + area.h)
                     ui.label(photo.x + photo.w / 2, photo.y + photo.h / 2,
                              region ? "No preview" : "…", c.muted, 12, true);
-                int labelHeight = px(small ? 20 : 30);
-                int inset = px(small ? 4 : 9);
-                if (r.y + r.h >= area.y + labelHeight && r.y + r.h <= area.y + area.h)
-                    ui.caption({ r.x + inset, r.y + r.h - labelHeight, r.w - 2 * inset, labelHeight },
+                const int labelHeight = px(small ? 16 : 18);
+                const int labelY = photo.y + photo.h;
+                const int inset = pad + px(4);
+                if (labelY >= area.y && labelY + labelHeight <= area.y + area.h)
+                    ui.caption({ r.x + inset, labelY, r.w - 2 * inset, labelHeight },
                                folder ? name : filesystem::removePath(name), ink, small ? 11 : 13);
             }
             else
@@ -987,7 +1159,7 @@ namespace ifap
                     folders.drawIcon(ui, {r.x + pad, r.y + px(3), px(29), r.h - px(6)}, row);
                 else
                     ui.label(r.x + pad, r.y + r.h / 2, fmt::format("{}", row - folders.size() + 1), tagged ? ink : c.muted, 11);
-                ui.caption({ r.x + px(50), r.y, r.w - px(60), r.h }, name, ink);
+                listCaption(ui, r, indexWidth, folder ? nullptr : badgesFor(i), name, ink);
             }
         }
         if (grid)
@@ -1024,7 +1196,10 @@ namespace ifap
             const int left = area.x + area.w + px(20);
             preview = { left, area.y, width - left - px(14), area.h - px(36) };
             if (previewState == PreviewState::Ready)
+            {
                 canvas.preview(preview, extent);
+                photoBadges(ui, preview, badgesFor(selected));
+            }
             else if (previewState != PreviewState::Pending)
                 ui.label(left + preview.w / 2, preview.y + preview.h / 2,
                          previewState == PreviewState::Failed ? "Unavailable" : "Loading…", c.muted, 13, true);

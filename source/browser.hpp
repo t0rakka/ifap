@@ -73,7 +73,7 @@ namespace ifap
         iris::Rect filters[5] {};
         iris::Rect graphButton {}, alphaButton {}, alphaModeButton {}, blendButton {}, fitButton {}, actualButton {};
         iris::Rect rotateCCW {}, rotateCW {}, flipX {}, flipY {};
-        void drawFiles(iris::Widgets& ui, VkExtent2D extent, const ImageFileIndexer& files, PreviewState previewState);
+        void drawFiles(iris::Widgets& ui, VkExtent2D extent, const ImageFileIndexer& files, PreviewState previewState, const DecodeTask* task);
         void selectUnderPointer();
         size_t lastRow() const;
         iris::Rect cell(size_t index) const;
@@ -92,7 +92,8 @@ namespace ifap
         void restore(const ImageFileIndexer& files, size_t index, size_t row);
         void folderError() { notice = "Cannot open folder"; }
         void interruptIdle() { thumbnails.interrupt(); }
-        bool warmGrid(VKRenderer& renderer, const TextureCache& cache) { return thumbnails.warm(renderer, cache, selected); }
+        bool warmGrid(VKRenderer& renderer, const TextureCache& cache);
+        bool takeBadgeChange() { return thumbnails.takeBadgeChange(); }
         void switchTo(Mode next);
         Mode backTarget() const { return clean ? returnMode : previous; }
         void point(int px, int py);

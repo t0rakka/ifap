@@ -484,6 +484,7 @@ namespace ifap
         texture.linear = result.info.linear;
         texture.needs_tonemap = result.info.needs_tonemap;
 
+        task->badges = imageBadges(task->details, &result.report);
         task->iccDescription = result.report.icc_description;
         task->gpu_texture_ready = true;
         task->present_settle_frames = 2;

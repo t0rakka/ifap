@@ -17,9 +17,18 @@ namespace ifap
         std::shared_ptr<const std::vector<Directory>> children;
         std::optional<size_t> selected;
         size_t restoreRow = 0;
-        iris::Rect scope {}, hidden {};
+        iris::Rect up {}, scope {}, hidden {};
 
-        bool overToggle(int x, int y) const { return scope.contains(x, y) || hidden.contains(x, y); }
+        std::optional<Action> actionAt(int x, int y) const
+        {
+            if (!parent.empty() && up.contains(x, y))
+                return Action::Up;
+            if (scope.contains(x, y))
+                return Action::Recursive;
+            if (hidden.contains(x, y))
+                return Action::Hidden;
+            return {};
+        }
 
         void reset(const std::string& root, IndexOptions settings);
         void update(const ImageFileIndexer& files);

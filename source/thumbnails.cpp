@@ -118,7 +118,12 @@ namespace ifap
             const auto transfer = header.color.transfer;
             const bool hdr = header.format.isFloat() || header.linear ||
                 transfer == TransferFunction::PQ || transfer == TransferFunction::HLG;
-            return { std::move(result), header.width, header.height, hdr };
+            auto details = decoder.inspect();
+            auto ext = detectImageFormatExtension(data);
+            if (ext.empty())
+                ext = mango::toLower(filesystem::getExtension(name));
+            details.format = formatDisplayName(ext);
+            return { std::move(result), header.width, header.height, hdr, imageBadges(details) };
         }
         catch (const std::exception& e)
         {
@@ -152,10 +157,11 @@ namespace ifap
         for (auto& job : idleJobs)
             job.stop.request_stop();
         idleUploads.clear();
-        idleCursor = 0;
+        idleCursor = listCursor = 0;
+        badgesChanged = false;
     }
 
-    bool Thumbnails::warm(VKRenderer& renderer, const TextureCache& cache, size_t selected)
+    bool Thumbnails::warm(VKRenderer& renderer, const TextureCache& cache, size_t selected, const std::vector<size_t>& visible)
     {
         if (!pending.empty())
             return false;
@@ -191,7 +197,9 @@ namespace ifap
             TextureRegionUpload region { r.x, r.y, r.w, r.h, upload.image.bitmap->image };
             if (!renderer.uploadTextureRegions(pages[n / capacity], PixelFormat::RGBA16F, &region, 1))
                 return 0;
-            store(n, { upload.index, ++tick, r, upload.image.width, upload.image.height, upload.image.hdr });
+            if (upload.image.badges.rows() && std::find(visible.begin(), visible.end(), upload.index) != visible.end())
+                badgesChanged = true;
+            store(n, { upload.index, ++tick, r, upload.image.width, upload.image.height, upload.image.hdr, std::move(upload.image.badges) });
             printLine(Print::Info, "[idle] {}", files[upload.index]);
             return 1;
         };
@@ -229,13 +237,22 @@ namespace ifap
         // Walk outward from the selection in Grid, List, and View. Bound the
         // search even for folders with thousands of unsupported files.
         const size_t limit = std::min(idleLimit(), pageLimit * capacity - locations.size());
-        while (idleJobs.size() < limit && idleCursor < pageLimit * capacity * 2)
+        while (idleJobs.size() < limit && (listCursor < visible.size() || idleCursor < pageLimit * capacity * 2))
         {
-            const size_t distance = idleCursor / 2 + 1;
-            const bool previous = (idleCursor++ % 2) != 0;
-            if (previous && distance > selected)
-                continue;
-            const size_t index = previous ? selected - distance : selected + distance;
+            // Sorted List rows need not be near the selection in file order.
+            size_t index;
+            if (listCursor < visible.size())
+            {
+                index = visible[listCursor++];
+            }
+            else
+            {
+                const size_t distance = idleCursor / 2 + 1;
+                const bool previous = (idleCursor++ % 2) != 0;
+                if (previous && distance > selected)
+                    continue;
+                index = previous ? selected - distance : selected + distance;
+            }
             if (index >= files.size() || find(index) || cache.peekTask(index) || idleBusy(index))
                 continue;
             IdleJob job;
@@ -368,6 +385,12 @@ namespace ifap
         }
     }
 
+    const ImageBadges* Thumbnails::badges(size_t index) const
+    {
+        auto it = locations.find(index);
+        return it == locations.end() ? nullptr : &slots[it->second].badges;
+    }
+
     const iris::Rect* Thumbnails::find(size_t index) const
     {
         auto it = locations.find(index);
@@ -422,7 +445,11 @@ namespace ifap
             if (auto* tile = find(index); !tile || !tile->w)
                 pending.push_back(index);
             else if (auto task = cache.peekTask(index))
+            {
+                // A full decode can supersede an idle thumbnail without redrawing it.
+                slots[locations.at(index)].badges = task->badges;
                 task->thumbnailPending = false;
+            }
         }
 
         if (pages.empty() && (first < end || !pending.empty()))
@@ -540,7 +567,7 @@ namespace ifap
                     break;
                 }
             }
-            store(n, { index, tick, region, image.width, image.height, image.needs_tonemap });
+            store(n, { index, tick, region, image.width, image.height, image.needs_tonemap, task->badges });
             pending.pop_back();
         }
         promoteVisible(renderer);

@@ -527,7 +527,7 @@ namespace ifap
     void AppView::onMouseMove(int x, int y)
     {
         auto overControl = [&] {
-            return (m_browser.mode != Mode::View && m_browser.folders.overToggle(m_browser.x, m_browser.y)) ||
+            return (m_browser.mode != Mode::View && m_browser.folders.actionAt(m_browser.x, m_browser.y)) ||
                    m_browser.overScrollbar() || m_browser.tab() >= 0 || m_browser.filter() >= 0 ||
                    m_browser.control() != KEYCODE_NONE || m_browser.overGraph() || m_browser.overAdjustments();
         };
@@ -562,17 +562,19 @@ namespace ifap
     {
         interruptIdle();
         m_browser.point(x, y);
-        // Side back button matches Backspace: return to the previous mode.
+        // Side back button matches Tab: return to the previous mode.
         if (button == MOUSEBUTTON_X1 && count > 0)
         {
             mode(m_browser.backTarget());
             return;
         }
-        if (m_browser.mode != Mode::View && button == MOUSEBUTTON_LEFT && count == 1 &&
-            m_browser.folders.overToggle(x, y))
+        if (m_browser.mode != Mode::View && button == MOUSEBUTTON_LEFT && count == 1)
         {
-            folderAction(m_browser.folders.hidden.contains(x, y) ? FolderBar::Action::Hidden : FolderBar::Action::Recursive);
-            return;
+            if (auto action = m_browser.folders.actionAt(x, y))
+            {
+                folderAction(*action);
+                return;
+            }
         }
         if (button == MOUSEBUTTON_LEFT &&
             scrollInput(count > 0 ? iris::Scrollbar::Event::Press : iris::Scrollbar::Event::Release))
@@ -735,7 +737,8 @@ namespace ifap
             requestRedraw();
         }
         if (code == KEYCODE_SPACE) m_spaceDown = false;
-        if (code == KEYCODE_BACKSPACE) m_backDown = false;
+        if (code == KEYCODE_TAB) m_tabDown = false;
+        if (code == KEYCODE_BACKSPACE) m_backspaceDown = false;
         if (code == KEYCODE_D) m_debugDown = false;
         if (code == KEYCODE_RETURN || code == KEYCODE_ENTER) m_enterDown = false;
         if (code == KEYCODE_DELETE) m_deleteDown = false;
@@ -744,18 +747,10 @@ namespace ifap
     void AppView::onKeyPress(Keycode code, u32 mask)
     {
         interruptIdle();
-        if (m_browser.mode != Mode::View && !mask)
+        if (m_browser.mode != Mode::View && !mask && code == KEYCODE_O && m_browser.folders.path.empty())
         {
-            if (code == KEYCODE_U && !m_browser.folders.parent.empty())
-            {
-                folderAction(FolderBar::Action::Up);
-                return;
-            }
-            if (code == KEYCODE_O && m_browser.folders.path.empty())
-            {
-                folderAction(FolderBar::Action::Browse);
-                return;
-            }
+            folderAction(FolderBar::Action::Browse);
+            return;
         }
         if (m_browser.gridSizeKey(code))
         {
@@ -809,9 +804,17 @@ namespace ifap
         switch (code)
         {
             case KEYCODE_BACKSPACE:
-                if (!mask && !m_backDown)
+                if (!mask && !m_backspaceDown)
                 {
-                    m_backDown = true;
+                    m_backspaceDown = true;
+                    if (m_browser.mode != Mode::View && !m_browser.folders.parent.empty())
+                        folderAction(FolderBar::Action::Up);
+                }
+                break;
+            case KEYCODE_TAB:
+                if (!mask && !m_tabDown)
+                {
+                    m_tabDown = true;
                     mode(m_browser.backTarget());
                 }
                 break;
@@ -847,7 +850,6 @@ namespace ifap
                     requestRedraw();
                 }
                 break;
-            case KEYCODE_TAB: mode(Mode((int(m_browser.mode) + 1) % 3)); break;
             case KEYCODE_ENTER: case KEYCODE_RETURN:
                 if (!m_enterDown)
                 {
@@ -1297,9 +1299,8 @@ namespace ifap
             mango::Time::ms() >= m_idleAfter && !isExitRequested())
         {
             warmGrid();
-            // Grid is showing the atlas. A tile that finished while idle has to
-            // be painted, including cells that were still waiting on a decode.
-            if (m_browser.mode != Mode::Grid)
+            // List also needs a repaint when a visible file gains badges.
+            if (m_browser.mode != Mode::Grid && !m_browser.takeBadgeChange())
                 return;
         }
 

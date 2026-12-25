@@ -80,7 +80,8 @@ namespace ifap
         void interruptIdle();
         void warmGrid();
         bool m_enterDown = false;
-        bool m_backDown = false;
+        bool m_tabDown = false;
+        bool m_backspaceDown = false;
         bool m_debugDown = false;
         bool m_deleteDown = false;
         bool m_spaceDown = false;

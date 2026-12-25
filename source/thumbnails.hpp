@@ -22,6 +22,7 @@ namespace ifap
             std::unique_ptr<mango::image::Bitmap> bitmap;
             int width, height;
             bool hdr;
+            ImageBadges badges;
         };
         struct Slot
         {
@@ -30,6 +31,7 @@ namespace ifap
             iris::Rect region {};
             int width = 0, height = 0; // original dimensions, before IDCT scaling
             bool hdr = false;
+            ImageBadges badges;
             double evictionWeight = 1;
         };
         std::vector<Slot> slots;
@@ -61,6 +63,8 @@ namespace ifap
             IdleImage image;
         };
         size_t idleCursor = 0;
+        size_t listCursor = 0;
+        bool badgesChanged = false;
         std::vector<IdleJob> idleJobs;
         std::vector<IdleUpload> idleUploads;
         mango::ConcurrentQueue idleQueue { "iFap idle thumbnails" };
@@ -73,9 +77,11 @@ namespace ifap
         void reset();
         void remap(const IndexRemap& map);
         void interrupt();
-        bool warm(VKRenderer& renderer, const TextureCache& cache, size_t selected);
+        bool warm(VKRenderer& renderer, const TextureCache& cache, size_t selected, const std::vector<size_t>& visible);
+        bool takeBadgeChange() { return std::exchange(badgesChanged, false); }
         bool update(VKRenderer& renderer, TextureCache& cache, size_t selected, size_t first = 0, size_t end = 0, size_t columns = 0);
         bool draw(VKRenderer& renderer, const TextureCache& cache);
+        const ImageBadges* badges(size_t index) const;
         const iris::Rect* find(size_t index) const;
         TextureHandle texture() const { return pages.empty() ? 0 : pages.front(); }
         bool preview(size_t index, ImageDrawRequest& request, size_t count, int direction, size_t limit) const;

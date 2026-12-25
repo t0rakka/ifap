@@ -66,8 +66,8 @@ If a frame is late, the previous frame stays visible. The cached still image
 remains available if the animation exceeds the texture limit or memory budget.
 
 In **Grid** and **List**, folders and archives appear before images. Click a
-folder or archive, or select it with the arrow keys and press Enter. Open
-`..` or press **U** to go up one level. Returning highlights the folder you
+folder or archive, or select it with the arrow keys and press Enter. Click
+**↑ Up**, open `..`, or press **Backspace** to go up one level. Returning highlights the folder you
 just left and restores the scroll row when possible. On the welcome screen,
 press **O** to browse the working directory.
 
@@ -132,9 +132,9 @@ On compact Mac keyboards use Ctrl+Fn+Delete for forward Delete.
 | View or image only: `Q` / `W` | Rotate 90° counterclockwise / clockwise |
 | View or image only: `X` / `Y` | Flip horizontally / vertically |
 | Welcome: `O` | Browse the working directory |
-| Grid or List: `U` or open `..` | Go up one level |
+| Grid or List: Backspace (Mac Delete), ↑ Up, or `..` | Go up one level |
 | Click a folder or archive, or press Enter on it | Open it in the current mode |
-| Tab | Cycle modes |
+| Tab | Return to the previous mode, marked with `→\|`. In image-only mode, restore the hidden UI. |
 | `D` | Toggle the usage graph in View, including image-only mode |
 | Space | List toggles and advances. Grid toggles the selected tile. |
 | Ctrl + Delete | Move tagged local files to trash in Grid or List |
@@ -142,7 +142,6 @@ On compact Mac keyboards use Ctrl+Fn+Delete for forward Delete.
 | Grid: keypad − / + or Ctrl + wheel | Decrease / increase thumbnail size |
 | Click an image tile or list preview | Open in View |
 | Click an image row | Select and preview the file |
-| Backspace (Mac Delete) | Return to the previous mode, marked with ←. In image-only mode, restore the hidden UI. |
 | Grid: ← / → | Cycle within the current row |
 | Grid: ↑ / ↓ | Move in the same column, stopping at its ends |
 | List: arrows | Previous / next entry |

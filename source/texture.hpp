@@ -5,6 +5,7 @@
 #pragma once
 
 #include "context.hpp"
+#include "image_badges.hpp"
 #include "indexer.hpp"
 #include "render/vk/vk_renderer.hpp"
 
@@ -76,6 +77,7 @@ namespace ifap
 
         // UI thread only.
         GpuTexture texture;
+        ImageBadges badges;
         std::string iccDescription;
         bool gpu_texture_ready = false;
         bool thumbnailPending = false;
