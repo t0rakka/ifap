@@ -384,6 +384,8 @@ namespace ifap
             if (ext.empty())
                 ext = mango::toLower(filesystem::getExtension(source.name));
             task->details.format = formatDisplayName(ext);
+            // Multipage TIFFs also advertise frames, but are documents.
+            task->animated = header.frames > 1 && ext != ".tif" && ext != ".tiff";
         }
         catch (const std::exception& e)
         {
@@ -636,7 +638,7 @@ namespace ifap
 
     size_t TextureCache::pressureBytes() const
     {
-        return residentBytes() + pendingDestroyBytes();
+        return residentBytes() + pendingDestroyBytes() + m_playbackBytes;
     }
 
     void TextureCache::observeImageBytes(size_t bytes)

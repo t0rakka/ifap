@@ -54,6 +54,17 @@ image-only display and the previous workspace, independently of fullscreen.
   When scrolling would hide the selection, the nearest visible row becomes
   active. Space toggles the active tag and advances one row, stopping at the end.
 
+Animated GIF, APNG (`.png` or `.apng`) and WebP files play automatically in
+**View**, image-only display and the selected **List** preview. Playback loops
+continuously, including for files with a finite repeat count. Grid and
+prefetch use static previews. Changing the selection stops playback.
+
+APNG playback requires a MANGO build with the `.apng` decoder registration,
+frame delays and disposal support. A worker decodes ahead into an RGBA8 canvas. Two Vulkan textures alternate
+at the file's frame delays, with a 10 ms fallback for missing or zero delays.
+If a frame is late, the previous frame stays visible. The cached still image
+remains available if the animation exceeds the texture limit or memory budget.
+
 In **Grid** and **List**, folders and archives appear before images. Click a
 folder or archive, or select it with the arrow keys and press Enter. Open
 `..` or press **U** to go up one level. Returning highlights the folder you
@@ -263,7 +274,7 @@ These are the formats most relevant to iFap's HDR display path:
 | Extension | Format |
 |-----------|--------|
 | `.jpg`, `.jpeg`, `.jfif`, `.jpe`, `.jps`, `.mpo` | JPEG (including **Ultra HDR** / gain-map JPEG when present) |
-| `.png` | PNG (including **16-bit** and wide-gamut/HDR PNG) |
+| `.png`, `.apng` | PNG (including **16-bit** and wide-gamut/HDR PNG), APNG |
 | `.avif` | AVIF |
 | `.jxl` | JPEG XL |
 | `.heic`, `.heif` | HEIF / HEIC |

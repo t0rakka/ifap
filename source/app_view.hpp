@@ -7,7 +7,7 @@
 #include <string_view>
 
 #include "context.hpp"
-#include "texture.hpp"
+#include "animation.hpp"
 #include "browser.hpp"
 #include "debug_overlay.hpp"
 #include "render/vk/vk_renderer.hpp"
@@ -62,6 +62,7 @@ namespace ifap
         VKRenderer& m_renderer;
 
         TextureCache m_texture_cache;
+        AnimationPlayer m_animation;
         Browser m_browser;
         struct FolderPosition
         {
@@ -140,7 +141,7 @@ namespace ifap
 
         ImageDrawRequest makeDrawRequest() const;
 
-        void renderFrame();
+        bool renderFrame();
         void requestRedraw();
         void scheduleNextFrame();
         void setUsageGraph(bool enabled);

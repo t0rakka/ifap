@@ -69,6 +69,7 @@ namespace ifap
         Orientation orientation;
         bool premultiplied = false;
         bool hasAlpha = false;
+        bool animated = false;
         int header_width = 0;
         int header_height = 0;
         std::atomic<bool> header_ready { false };
@@ -103,6 +104,8 @@ namespace ifap
     {
     protected:
         VKRenderer& m_renderer;
+        friend class AnimationPlayer;
+        size_t m_playbackBytes = 0;
         const size_t m_budget;
         size_t m_gridCenter = 0;
         bool m_grid = false;

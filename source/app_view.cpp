@@ -18,6 +18,7 @@ namespace ifap
         , m_texture_cache(renderer,
             [this] { requestRedraw(); },
             [this] { return isExitRequested(); })
+        , m_animation(renderer, m_texture_cache, window)
     {
         resetTransformation();
     }
@@ -49,6 +50,7 @@ namespace ifap
 
         m_shutdown = true;
         m_browser.interruptIdle();
+        m_animation.shutdown();
         m_texture_cache.shutdown();
     }
 
@@ -299,9 +301,19 @@ namespace ifap
     ImageDrawRequest AppView::sourceImage() const
     {
         ImageDrawRequest request;
-        auto display = m_texture_cache.findDisplayTask(m_current_index, m_nav_direction);
         request.showAlpha = m_options.mask;
         request.checker = m_options.blend;
+        if (m_animation.texture() && m_current_task && m_current_task->index == m_current_index)
+        {
+            request.texture = m_animation.texture();
+            request.width = m_current_task->header_width;
+            request.height = m_current_task->header_height;
+            request.orientation = m_current_task->orientation;
+            request.hasAlpha = true;
+            request.premultiplied = m_options.alpha == AlphaMode::Premultiplied;
+            return request;
+        }
+        auto display = m_texture_cache.findDisplayTask(m_current_index, m_nav_direction);
         const ImageFileIndexer& files = m_texture_cache;
         size_t count = files.size();
         if (m_current_index < count)
@@ -1173,15 +1185,14 @@ namespace ifap
         rect(r, t, line, b - t, true);
     }
 
-    void AppView::renderFrame()
+    bool AppView::renderFrame()
     {
         if (m_browser.mode == Mode::View)
             m_browser.selected = m_current_index;
         const ImageFileIndexer& files = m_texture_cache;
         const int beforeWidth = m_renderer.swapchainWidth();
         const int beforeHeight = m_renderer.swapchainHeight();
-        if (m_browser.prepare(m_renderer, m_texture_cache, m_window.getContentScale()))
-            m_window.requestFrameIn(0.008);
+        const bool updatingGrid = m_browser.prepare(m_renderer, m_texture_cache, m_window.getContentScale());
 
         const float background = m_browser.showWelcome() ? 0.0f : theme::background;
         const bool frame_active = m_renderer.beginFrame(background, background, background, 1.0f);
@@ -1206,7 +1217,7 @@ namespace ifap
             {
                 // Presentation settling keeps frames running after upload. The
                 // selected texture can be shown as soon as it is drawable.
-                if (request.tile.extent.width)
+                if (request.tile.extent.width || m_animation.texture())
                     preview = PreviewState::Ready;
                 else if (m_current_task && m_current_task->index == m_browser.selected &&
                     m_current_task->gpu_texture_ready && request.texture &&
@@ -1275,6 +1286,7 @@ namespace ifap
         }
         else
             m_renderer.endFrame();
+        return updatingGrid;
     }
 
     void AppView::onFrame(const FrameInfo& info)
@@ -1338,6 +1350,12 @@ namespace ifap
             m_window.setTitle("iFap Image Viewer");
         }
 
+        // The window has one deadline. Keep the earliest timed update.
+        u64 wake = 0;
+        auto wakeAt = [&wake](u64 time) {
+            if (time && (!wake || time < wake))
+                wake = time;
+        };
         const u64 current_time = mango::Time::ms();
         // Keep the cadence across frame boundaries, dropping missed repeats after a stall.
         auto repeatDue = [current_time](u64& deadline, u64 interval) {
@@ -1356,7 +1374,7 @@ namespace ifap
             {
                 if (repeatDue(m_browserRepeatAt, list_repeat_ms))
                     stepBrowser(m_browserKey);
-                m_window.requestFrameIn(double(m_browserRepeatAt - current_time) / 1000.0);
+                wakeAt(m_browserRepeatAt * 1000);
             }
         }
 
@@ -1387,6 +1405,10 @@ namespace ifap
         // responsive even when the GPU is busy decoding/uploading.
         const bool texture_progress = m_texture_cache.update(m_current_index, m_current_task, m_browser.mode != Mode::Grid);
 
+        const bool play = (viewing || (m_browser.mode == Mode::List && !m_browser.folders.selected)) &&
+                          m_current_task && m_current_task->index == m_current_index && !m_nav_pending;
+        wakeAt(m_animation.update(play ? m_current_task : nullptr));
+
         // Compute shares the graphics queue with the swapchain. Presenting while
         // a decode is in flight parks the decode behind a vsync wait (~one refresh
         // of READY latency) — worth it for small JPEGs that finish in a frame or
@@ -1398,14 +1420,12 @@ namespace ifap
         const bool defer_present = viewing && m_awaiting_display && m_current_task &&
             m_current_task->isDecoding() && !nav_held &&
             pending_bytes < (256ull << 20) && !m_browser.hasThumbnail(m_current_index);
-        // Schedule before drawing so Grid can still request a faster frame
-        // for scrolling or thumbnail uploads.
-        if (scanning && !isExitRequested())
-            m_window.requestFrameIn(indexer.isRunning() ? 0.060 : 0.0);
         if (m_debug)
             updateUsageGraph();
-        if (!defer_present)
-            renderFrame();
+        if (!defer_present && renderFrame())
+            wakeAt(Time::us() + 8000);
+        if (scanning)
+            wakeAt(Time::us() + (indexer.isRunning() ? 60000 : 0));
 
         if (m_current_task && m_current_task->present_settle_frames > 0)
         {
@@ -1424,14 +1444,19 @@ namespace ifap
 
         if (texture_progress || needsContinuousUpdate())
             requestRedraw();
-        else if (!m_debug && m_overview.w && !m_dragOverview && !isExitRequested())
+        else if (!isExitRequested() && !m_debug)
         {
-            auto remaining = double(m_until) - double(Time::ms());
-            m_window.requestFrameIn(remaining > 200 ? (remaining - 200) / 1000 : 0.016);
+            if (m_overview.w && !m_dragOverview)
+            {
+                const u64 now = Time::ms();
+                const u64 fade = (m_until > now + 200 ? m_until - 200 : now + 16) * 1000;
+                wakeAt(fade);
+            }
+            if (wake)
+                m_window.requestFrameAt(wake);
+            else
+                warmGrid();
         }
-        // An idle timer would replace the scan deadline and skip List rendering.
-        else if (!scanning && !isExitRequested())
-            warmGrid();
     }
 
 } // namespace ifap
