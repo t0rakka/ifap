@@ -1,6 +1,7 @@
 #pragma once
 
 #include "thumbnails.hpp"
+#include "folder_bar.hpp"
 #include <unordered_set>
 #include <mango/window/window.hpp>
 
@@ -25,6 +26,8 @@ namespace ifap
         std::vector<size_t> order, positions;
         void sortList(const ImageFileIndexer& files);
         size_t fileAt(size_t row) const { return mode == Mode::List && row < order.size() ? order[row] : row; }
+        size_t entryCount() const { return folders.size() + count; }
+        size_t entryPosition() const { return folders.selected.value_or(folders.size() + position()); }
         size_t firstRow = 0;
         size_t count = 0;
         int wheel = 0;
@@ -51,6 +54,7 @@ namespace ifap
         int cellHeight = 0;
         iris::Rect area {};
         iris::Rect preview {};
+        FolderStats folderStats;
         iris::Rect sliders[3] {}, values[3] {}, clipButton {};
         int dragging = -1;
         iris::Rect divider {}, histogramScale {};
@@ -68,13 +72,14 @@ namespace ifap
         iris::Rect tabs[3] {};
         iris::Rect filters[5] {};
         iris::Rect graphButton {}, alphaButton {}, alphaModeButton {}, blendButton {}, fitButton {}, actualButton {};
-        iris::Rect rotateCCW {}, rotateCW {};
+        iris::Rect rotateCCW {}, rotateCW {}, flipX {}, flipY {};
         void drawFiles(iris::Widgets& ui, VkExtent2D extent, const ImageFileIndexer& files, PreviewState previewState);
         void selectUnderPointer();
         size_t lastRow() const;
         iris::Rect cell(size_t index) const;
 
     public:
+        FolderBar folders;
         Mode mode = Mode::View;
         size_t selected = 0;
         int x = -1;
@@ -83,6 +88,9 @@ namespace ifap
         size_t position() const { return mode == Mode::List && selected < positions.size() ? positions[selected] : selected; }
         bool clickSort(const ImageFileIndexer& files);
         void reset(size_t index);
+        size_t scrollRow() const { return firstRow; }
+        void restore(const ImageFileIndexer& files, size_t index, size_t row);
+        void folderError() { notice = "Cannot open folder"; }
         void interruptIdle() { thumbnails.interrupt(); }
         bool warmGrid(VKRenderer& renderer, const TextureCache& cache) { return thumbnails.warm(renderer, cache, selected); }
         void switchTo(Mode next);
@@ -102,8 +110,9 @@ namespace ifap
         bool gridSizeMouse(MouseButton button, int count, bool control);
         void step(Keycode key);
         void toggleTag();
-        bool overPreview() const { return mode == Mode::List && preview.contains(x, y); }
+        bool overPreview() const { return mode == Mode::List && !folders.selected && preview.contains(x, y); }
         size_t hit() const;
+        void selectEntry(size_t entry);
         int tab() const;
         int filter() const;
         Keycode control() const;
@@ -120,7 +129,7 @@ namespace ifap
         }
         TextureHandle atlas() const { return mode == Mode::Grid ? thumbnails.texture() : 0; }
         bool prepare(VKRenderer& renderer, TextureCache& cache, float dpi);
-        bool showWelcome() const { return !count && mode != Mode::View; }
+        bool showWelcome() const { return !count && mode != Mode::View && folders.path.empty(); }
         void drawWelcome(VKRenderer& renderer);
         bool drawThumbnails(VKRenderer& renderer, const TextureCache& cache) { return thumbnails.draw(renderer, cache); }
         void draw(iris::Widgets& ui, VkExtent2D extent, const ImageFileIndexer& files,

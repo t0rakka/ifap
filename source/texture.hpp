@@ -238,8 +238,12 @@ namespace ifap
         operator const ImageFileIndexer& () const;
 
         std::shared_ptr<mango::filesystem::Path> path() const { return m_current_path; }
+        FolderStats folderStats(const std::string& name)
+        {
+            return m_indexer.folderStats(m_current_path, name, m_on_content_changed);
+        }
         IndexRemap forget(const std::set<size_t>& indices);
-        size_t setCurrentPath(const std::string& name);
+        size_t setCurrentPath(const std::string& name, IndexOptions options, std::shared_ptr<Path> base = {});
         // priority: pin window + front-of-queue. abort_others: cancel sibling in-flight
         // prepares (tap / settle). Hold-to-scroll passes false so Ready frames keep
         // landing on the trail while the title index races ahead.

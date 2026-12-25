@@ -39,6 +39,13 @@ namespace ifap
         bool mask = false;
         bool actualSize = false;
         int quarterTurns = 0; // Clockwise, relative to EXIF.
+        bool mirrorX = false;
+        bool mirrorY = false;
+        void resetOrientation()
+        {
+            quarterTurns = 0;
+            mirrorX = mirrorY = false;
+        }
         Adjustments adjustments;
         bool logHistogram = false;
     };
@@ -60,7 +67,7 @@ namespace ifap
         bool flipX = false;
         bool flipY = false;
 
-        constexpr Orientation rotated(int turns) const
+        constexpr Orientation rotated(int turns, bool mirrorX = false, bool mirrorY = false) const
         {
             Orientation result = *this;
             // A clockwise turn maps (u, v) to (v, 1-u) before the EXIF mapping.
@@ -70,6 +77,9 @@ namespace ifap
                 flip = !flip;
                 result.transpose = !result.transpose;
             }
+            // Screen-axis reflections precede the mapping to stored pixels.
+            result.flipX ^= result.transpose ? mirrorY : mirrorX;
+            result.flipY ^= result.transpose ? mirrorX : mirrorY;
             return result;
         }
     };

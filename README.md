@@ -24,8 +24,8 @@ See the [IrfanView feature comparison and open work](IRFANVIEW.md).
 ./ifap [image-or-folder] [--info] [--validate]
 ```
 
-iFap starts windowed. An image or folder opens in View. Launch without a
-path to get a Grid drop target. Enter toggles the active image between
+iFap starts windowed. Images open in View. Folders and archives open in Grid.
+Launch without a path to get a Grid drop target. Enter toggles the active image between
 image-only display and the previous workspace, independently of fullscreen.
 
 - **View** shows filters and file details. Mango supplies the format, pixel
@@ -54,11 +54,34 @@ image-only display and the previous workspace, independently of fullscreen.
   When scrolling would hide the selection, the nearest visible row becomes
   active. Space toggles the active tag and advances one row, stopping at the end.
 
+In **Grid** and **List**, folders and archives appear before images. Click a
+folder or archive, or select it with the arrow keys and press Enter. Open
+`..` or press **U** to go up one level. Returning highlights the folder you
+just left and restores the scroll row when possible. On the welcome screen,
+press **O** to browse the working directory.
+
+In List, selecting a folder or archive shows the image count and combined
+file size under its icon. Totals follow Recursive and Hidden. Archive entries
+use their uncompressed file sizes.
+
+**Recursive** starts on and keeps your choice throughout the session, including
+when you enter a folder, go up or drop another folder. Its green light means
+images from descendants are included. Direct subfolders and archives remain
+visible either way.
+
+**Hidden** starts off. Turn it on to include files, folders and archives whose
+names begin with a dot, including entries inside archives. With Hidden off,
+recursive scans skip entire dot-prefixed folders and archives. Opening a
+dot-prefixed image directly turns Hidden on. Both toggles keep their state
+while browsing. Changing folders or either toggle clears tags.
+
 All three modes honor EXIF orientation, including mirrored photos. Pixel
 dimensions follow the displayed orientation. Original files stay unchanged.
 In View, use **↺ Q** or **↻ W** to turn the displayed image by 90° after
-EXIF orientation. The keys also work in image-only mode. Fit and 1:1 keep
-the turn. Changing images resets it. Grid and List keep the EXIF orientation.
+EXIF orientation. **↔ X** mirrors left to right and **↕ Y** mirrors top to
+bottom, relative to the displayed image. These keys also work in image-only
+mode. Fit and 1:1 keep the transforms. Changing images resets them. Grid
+and List keep the EXIF orientation.
 
 View, List and Grid share decoded textures. Their soft budget is 37.5% of
 the largest Vulkan device-local heap, between 512 MiB and 12 GiB. If the
@@ -96,19 +119,23 @@ On compact Mac keyboards use Ctrl+Fn+Delete for forward Delete.
 |-----|--------|
 | `V` / `G` / `L` | View / Grid / List |
 | View or image only: `Q` / `W` | Rotate 90° counterclockwise / clockwise |
+| View or image only: `X` / `Y` | Flip horizontally / vertically |
+| Welcome: `O` | Browse the working directory |
+| Grid or List: `U` or open `..` | Go up one level |
+| Click a folder or archive, or press Enter on it | Open it in the current mode |
 | Tab | Cycle modes |
 | `D` | Toggle the usage graph in View, including image-only mode |
 | Space | List toggles and advances. Grid toggles the selected tile. |
 | Ctrl + Delete | Move tagged local files to trash in Grid or List |
-| Enter | Toggle between the current workspace and image only |
+| Enter on an image | Toggle between the current workspace and image only |
 | Grid: keypad − / + or Ctrl + wheel | Decrease / increase thumbnail size |
-| Click a grid tile or list preview | Open in View |
-| Click a list row | Select and preview the file |
+| Click an image tile or list preview | Open in View |
+| Click an image row | Select and preview the file |
 | Backspace (Mac Delete) | Return to the previous mode, marked with ←. In image-only mode, restore the hidden UI. |
 | Grid: ← / → | Cycle within the current row |
 | Grid: ↑ / ↓ | Move in the same column, stopping at its ends |
-| List: arrows | Previous / next file |
-| Grid or List: Home, End, Page Up/Down | First file, last file, previous page, next page |
+| List: arrows | Previous / next entry |
+| Grid or List: Home, End, Page Up/Down | First entry, last entry, previous page, next page |
 | Wheel in Grid or List | Smooth scrolling in Grid, row scrolling in List |
 | Drag the scrollbar | Scroll Grid, List, or the View sidebar |
 | `←` | Previous image in View |
@@ -123,7 +150,7 @@ On compact Mac keyboards use Ctrl+Fn+Delete for forward Delete.
 | `B` | Toggle checkerboard blending. The indicator lights green when enabled. Off shows raw RGB and preserves the alpha mode. |
 | Click the mode beside Blend | While blending, cycle Auto, Straight and Premultiplied. Auto follows each file’s alpha information. |
 | `F` / `F11` / double-click the image in View | Toggle fullscreen |
-| `Esc` | Quit from any mode |
+| `Esc` | Quit |
 
 `--info` enables decode timing and other informational console output. `--validate` enables the Vulkan validation layer.
 
@@ -187,6 +214,11 @@ The indexer, full-image decoder and idle thumbnail workers share one MANGO
 `filesystem::Path` per container. Each image opens relative to its innermost
 container. Stored entries can be read directly from the mapping. Compressed
 entries use the buffer MANGO returns, without another copy in iFap.
+
+Grid and List open each child relative to the current MANGO `Path`.
+Opening `..` restores the previous `Path` and toggling Recursive reuses the current
+one. This keeps enclosing archives mapped while you navigate. Local folder
+listings are read again on return so trashed images stay gone.
 
 A nested archive keeps its parent mapping alive. If the nested archive itself
 is compressed, its unpacked bytes can remain resident while browsing that

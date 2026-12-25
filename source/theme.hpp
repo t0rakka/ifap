@@ -40,9 +40,9 @@ namespace ifap::theme
     }
 
     inline void toggle(iris::Widgets& ui, iris::Rect r, std::string_view label, iris::Color tint,
-                       bool active, bool enabled)
+                       bool active, bool enabled, int points = 12)
     {
-        const auto text = buttonFace(ui, r, tint, active, enabled);
+        const auto text = buttonFace(ui, r, tint, false, enabled);
         const int size = ui.px(10);
         const int inset = std::max(1, ui.px(1));
         const int x = r.x + ui.px(6);
@@ -51,7 +51,7 @@ namespace ifap::theme
         if (active && enabled)
             ui.canvas.draw({x + inset, y + inset, size - 2 * inset, size - 2 * inset}, green);
         const int offset = ui.px(22);
-        ui.caption({r.x + offset, r.y, r.w - offset, r.h}, label, text, 12);
+        ui.caption({r.x + offset, r.y, r.w - offset, r.h}, label, text, points);
     }
 
     inline void button(iris::Widgets& ui, iris::Rect r, std::string_view label, iris::Color tint,
@@ -74,6 +74,9 @@ namespace ifap::theme
 
     inline constexpr const char* welcomeImage = "icons/ifap.jpg";
     inline constexpr const char* fontFile = "fonts/IBMPlexSans-Regular.ttf";
+    // Each folder icon is followed by its prefiltered List version.
+    enum class FolderIcon : size_t { Parent, Folder, Zip, SevenZip, Rar, Iso, Hbs };
+    inline constexpr size_t folderIconBase = 8;
     inline constexpr const char* iconFiles[] = {
         "icons/nearest.png",
         "icons/bilinear.png",
@@ -83,5 +86,12 @@ namespace ifap::theme
         "icons/usage.png",
         "icons/alpha.png",
         "icons/color.png",
+        "icons/parent.png", "icons/parent-small.png",
+        "icons/folder.png", "icons/folder-small.png",
+        "icons/zip.png", "icons/zip-small.png",
+        "icons/7z.png", "icons/7z-small.png",
+        "icons/rar.png", "icons/rar-small.png",
+        "icons/iso.png", "icons/iso-small.png",
+        "icons/hbs.png", "icons/hbs-small.png",
     };
 }

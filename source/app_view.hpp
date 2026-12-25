@@ -63,6 +63,17 @@ namespace ifap
 
         TextureCache m_texture_cache;
         Browser m_browser;
+        struct FolderPosition
+        {
+            std::shared_ptr<filesystem::Path> root;
+            size_t row;
+        };
+        std::vector<FolderPosition> m_parents;
+        std::string m_restoreFile;
+        size_t m_restoreRow = 0;
+        void folderAction(FolderBar::Action action);
+        bool loadPath(const std::string& path, IndexOptions options, size_t& index,
+                      std::shared_ptr<filesystem::Path> base = {});
         u64 m_idleAfter = 0;
         bool m_idleTimer = false;
         void interruptIdle();

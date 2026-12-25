@@ -1225,14 +1225,20 @@ namespace ifap
         return map;
     }
 
-    size_t TextureCache::setCurrentPath(const std::string& name)
+    size_t TextureCache::setCurrentPath(const std::string& name, IndexOptions options, std::shared_ptr<Path> base)
     {
-        clearIndexedTasks();
         const std::string basename = removePath(name);
         std::string filename;
         {
             std::lock_guard lock(filesystem_mutex);
-            auto root = std::make_shared<Path>(getPath(name));
+            // Resolve only the new component through the existing mapper.
+            // An empty relative path restores the exact Path and its index.
+            auto root = std::move(base);
+            const auto directory = getPath(name);
+            if (!root)
+                root = std::make_shared<Path>(directory);
+            else if (!directory.empty())
+                root = std::make_shared<Path>(*root, directory);
             if (!basename.empty() && root->isFile(basename))
             {
                 if (Mapper::isCustomMapper(name))
@@ -1240,81 +1246,25 @@ namespace ifap
                 else if (mango::image::isImageDecoder(name))
                     filename = basename;
                 else
-                    return -1u;
+                    MANGO_EXCEPTION("Unsupported image: {}", name);
             }
             m_current_path = std::move(root);
         }
-        m_indexer.start(m_current_path);
+        clearIndexedTasks();
+        m_indexer.start(m_current_path, options);
 
-        size_t m_current_index = -1u;
-
+        // Browsers can display the directory bar while the index grows.
         if (filename.empty())
+            return 0;
+
+        // A named image is always in the root listing.
+        while (m_indexer.isRunning() && !m_indexer.directories())
         {
-            auto getIndexOfFirstFile = [this] () -> size_t
-            {
-                bool done = false;
-                bool last = false;
-
-                while (!done)
-                {
-                    if (m_should_abort && m_should_abort())
-                    {
-                        return -1u;
-                    }
-
-                    if (m_indexer.size() > 0)
-                    {
-                        return 0;
-                    }
-
-                    mango::Sleep::ms(50);
-
-                    done = last;
-                    last = !m_indexer.isRunning();
-                }
-
+            if (m_should_abort && m_should_abort())
                 return -1u;
-            };
-
-            m_current_index = getIndexOfFirstFile();
+            mango::Sleep::ms(5);
         }
-        else
-        {
-            auto getIndexFromFilename = [this] (const std::string& filename) -> size_t
-            {
-                size_t position = 0;
-
-                bool done = false;
-                bool last = false;
-
-                while (!done)
-                {
-                    if (m_should_abort && m_should_abort())
-                    {
-                        return -1u;
-                    }
-
-                    for ( ; position < m_indexer.size(); ++position)
-                    {
-                        if (m_indexer[position] == filename)
-                        {
-                            return position;
-                        }
-                    }
-
-                    mango::Sleep::ms(5);
-
-                    done = last;
-                    last = !m_indexer.isRunning();
-                }
-
-                return -1u;
-            };
-
-            m_current_index = getIndexFromFilename(filename);
-        }
-
-        return m_current_index;
+        return m_indexer.find(filename);
     }
 
     std::shared_ptr<DecodeTask> TextureCache::getTexture(size_t index, bool priority, bool abort_others)

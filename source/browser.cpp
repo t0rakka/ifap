@@ -13,6 +13,7 @@ namespace ifap
     void Browser::reset(size_t index)
     {
         thumbnails.reset();
+        area = preview = {};
         scrollbar = {};
         tags.clear();
         order.clear();
@@ -27,6 +28,18 @@ namespace ifap
         reveal = true;
     }
 
+    void Browser::restore(const ImageFileIndexer& files, size_t index, size_t row)
+    {
+        count = files.size();
+        if (mode == Mode::List && order.size() != count)
+            sortList(files);
+        selected = index;
+        folders.selected.reset();
+        firstRow = row;
+        gridRow = targetRow = double(row);
+        reveal = true;
+    }
+
     void Browser::switchTo(Mode next)
     {
         const Mode from = clean ? returnMode : mode;
@@ -37,6 +50,8 @@ namespace ifap
 
     void Browser::show(Mode next)
     {
+        if (next == Mode::View)
+            folders.selected.reset();
         preview = {};
         dragging = -1;
         resizing = false;
@@ -273,7 +288,7 @@ namespace ifap
 
     void Browser::sortList(const ImageFileIndexer& files)
     {
-        const size_t old = position();
+        const size_t old = entryPosition();
         const size_t offset = old >= firstRow && old - firstRow < size_t(rows) ? old - firstRow : 0;
         struct Entry
         {
@@ -304,7 +319,7 @@ namespace ifap
         });
         for (size_t row = 0; row < count; ++row)
             positions[order[row]] = row;
-        firstRow = position() > offset ? position() - offset : 0;
+        firstRow = entryPosition() > offset ? entryPosition() - offset : 0;
         reveal = true;
     }
 
@@ -327,12 +342,12 @@ namespace ifap
 
     size_t Browser::visibleEnd() const
     {
-        return std::min(count, (firstRow + rows + (shift != 0)) * columns);
+        return std::min(entryCount(), (firstRow + rows + (shift != 0)) * columns);
     }
 
     size_t Browser::lastRow() const
     {
-        size_t total = (count + columns - 1) / columns;
+        size_t total = (entryCount() + columns - 1) / columns;
         return total > size_t(rows) ? total - rows : 0;
     }
 
@@ -347,9 +362,20 @@ namespace ifap
 
     void Browser::selectUnderPointer()
     {
-        const size_t index = hit();
-        if (index < count)
-            selected = index;
+        selectEntry(hit());
+    }
+
+    void Browser::selectEntry(size_t entry)
+    {
+        if (entry >= entryCount())
+            return;
+        if (entry < folders.size())
+            folders.selected = entry;
+        else
+        {
+            folders.selected.reset();
+            selected = fileAt(entry - folders.size());
+        }
     }
 
     void Browser::setGridSize(int size)
@@ -359,9 +385,9 @@ namespace ifap
             return;
         // Reflow only the destination cells. Preserve the active file and
         // its vertical position while the column count changes.
-        if (anchorY < 0 && selected < count && !reveal && cellHeight > 0)
+        if (anchorY < 0 && entryPosition() < entryCount() && !reveal && cellHeight > 0)
         {
-            int center = cell(selected).y + cellHeight / 2;
+            int center = cell(entryPosition()).y + cellHeight / 2;
             anchorY = std::clamp(area.contains(x, y) ? y : center, area.y, area.y + area.h);
         }
         gridSize = size;
@@ -427,8 +453,8 @@ namespace ifap
         else
         {
             firstRow = size_t(std::llround(scrollbar.offset));
-            if (count)
-                selected = fileAt(std::clamp(position(), firstRow, std::min(count, firstRow + rows) - 1));
+            if (entryCount())
+                selectEntry(std::clamp(entryPosition(), firstRow, std::min(entryCount(), firstRow + rows) - 1));
         }
         return true;
     }
@@ -445,53 +471,43 @@ namespace ifap
         const int steps = wheel / 60;
         wheel %= 60;
         firstRow = size_t(std::clamp<s64>(s64(firstRow) - steps, 0, lastRow()));
-        if (count)
-            selected = fileAt(std::clamp(position(), firstRow, std::min(count, firstRow + rows) - 1));
+        if (entryCount())
+            selectEntry(std::clamp(entryPosition(), firstRow, std::min(entryCount(), firstRow + rows) - 1));
         reveal = false;
     }
 
     void Browser::step(Keycode key)
     {
-        if (!count)
+        const size_t total = entryCount();
+        if (!total)
             return;
-        s64 next = position();
+        s64 next = entryPosition();
         switch (key)
         {
-            case KEYCODE_LEFT:
-            case KEYCODE_RIGHT:
-                if (mode == Mode::Grid)
-                {
-                    // Left from the first cell of a row lands on the last cell
-                    // of the previous row. Right from the last cell lands on
-                    // the first cell of the next row. The first and last images
-                    // stop the move.
-                    next += key == KEYCODE_LEFT ? -1 : 1;
-                }
-                else
-                    next += key == KEYCODE_LEFT ? -1 : 1;
-                break;
+            case KEYCODE_LEFT:  --next; break;
+            case KEYCODE_RIGHT: ++next; break;
             case KEYCODE_UP:
                 if (next >= columns)
                     next -= columns;
                 break;
             case KEYCODE_DOWN:
-                if (next + columns < s64(count))
+                if (next + columns < s64(total))
                     next += columns;
                 break;
             case KEYCODE_PAGE_UP:   next -= rows * columns; break;
             case KEYCODE_PAGE_DOWN: next += rows * columns; break;
             case KEYCODE_HOME: next = 0; break;
-            case KEYCODE_END: next = count - 1; break;
+            case KEYCODE_END: next = total - 1; break;
             default: return;
         }
-        selected = fileAt(size_t(std::clamp<s64>(next, 0, count - 1)));
+        selectEntry(size_t(std::clamp<s64>(next, 0, total - 1)));
         reveal = true;
     }
 
     void Browser::toggleTag()
     {
         const size_t index = selected;
-        if (mode == Mode::View || index >= count)
+        if (mode == Mode::View || folders.selected || index >= count)
             return;
         notice.clear();
         if (!tags.erase(index))
@@ -509,7 +525,7 @@ namespace ifap
         if (mode == Mode::View || !area.contains(x, y) || !cellWidth || !cellHeight)
             return size_t(-1);
         const size_t index = (firstRow + (y - area.y + shift) / cellHeight) * columns + (x - area.x) / cellWidth;
-        return index < count ? fileAt(index) : size_t(-1);
+        return index < entryCount() ? index : size_t(-1);
     }
 
     int Browser::tab() const
@@ -530,6 +546,8 @@ namespace ifap
             if (actualButton.contains(x, y)) return KEYCODE_Z;
             if (rotateCCW.contains(x, y)) return KEYCODE_Q;
             if (rotateCW.contains(x, y)) return KEYCODE_W;
+            if (flipX.contains(x, y)) return KEYCODE_X;
+            if (flipY.contains(x, y)) return KEYCODE_Y;
         }
         return KEYCODE_NONE;
     }
@@ -568,6 +586,17 @@ namespace ifap
         scale = dpi;
         const bool scanning = files.isRunning();
         count = files.size();
+        const bool waiting = !folders.children;
+        folders.update(files);
+        const bool justListed = waiting && folders.children;
+        if (justListed)
+        {
+            if (folders.selected)
+                firstRow = folders.restoreRow;
+            reveal = true;
+        }
+        if (!count && !folders.selected && folders.size() && mode != Mode::View && !scanning)
+            folders.selected = 0;
         // Keep newly discovered files usable while scanning. Sort once at completion.
         if (mode == Mode::List && !scanning && order.size() != count)
             sortList(files);
@@ -599,7 +628,7 @@ namespace ifap
         const int width = renderer.swapchainWidth();
         const int height = renderer.swapchainHeight();
         const int w = std::max(1, width - px(36));
-        const int h = std::max(1, height - px(108));
+        const int h = std::max(1, height - px(146));
         const int oldColumns = columns;
         const int oldRows = rows;
         const bool grid = mode == Mode::Grid;
@@ -609,20 +638,25 @@ namespace ifap
         columns = grid ? std::clamp(w / tile(196), 1, 16) : 1;
         int rowHeight = grid ? tile(174) : std::max(1, px(32));
         rows = std::clamp(h / rowHeight, 1, grid ? Thumbnails::capacity / columns - 1 : 256);
+        // Start at the top when folders alone fill the first screen.
+        if (justListed && !folders.selected && selected == 0 && !firstRow && folders.size() >= size_t(rows * columns))
+            folders.selected = 0;
         cellWidth = grid ? w / columns : std::min(px(420), w * 2 / 5);
         cellHeight = h / rows;
-        area = { px(14), px(64), cellWidth * columns, cellHeight * rows };
+        area = { px(14), px(102), cellWidth * columns, cellHeight * rows };
+        if (!grid && folders.selected && !folders.isParent(*folders.selected))
+            folderStats = cache.folderStats(folders.child(*folders.selected).name);
         if (grid && anchorY >= 0)
         {
             int offset = std::clamp(anchorY - area.y - cellHeight / 2, 0, area.h - cellHeight);
-            double anchored = double(selected / columns) - double(offset) / cellHeight;
+            double anchored = double(entryPosition() / columns) - double(offset) / cellHeight;
             gridRow = targetRow = std::clamp(anchored, 0.0, double(lastRow()));
             anchorY = -1;
             reveal = false;
         }
         else if (reveal || oldColumns != columns || oldRows != rows)
         {
-            const size_t row = position() / columns;
+            const size_t row = entryPosition() / columns;
             if (row <= firstRow)
                 firstRow = row;
             if (row >= firstRow + rows)
@@ -650,7 +684,11 @@ namespace ifap
         // it active until the pointer moves, clicks or scrolls again.
         if (scrolling)
             selectUnderPointer();
-        const bool loading = thumbnails.update(renderer, cache, selected, firstRow * columns, visibleEnd(), columns);
+        // The atlas only sees the image portion of the visible entries.
+        const size_t prefix = folders.size();
+        const size_t firstImage = std::max(firstRow * columns, prefix) - prefix;
+        const size_t endImage = std::max(visibleEnd(), prefix) - prefix;
+        const bool loading = thumbnails.update(renderer, cache, selected, firstImage, endImage, columns);
         return loading || gridRow != targetRow;
     }
 
@@ -739,7 +777,7 @@ namespace ifap
             drawAdjustments(ui, image, height, options, hdr);
             canvas.draw({ 0, 0, image.x, height }, c.panel);
             const int gap = px(6);
-            const int fixedHeight = px(82) + px(32) + 3 * px(29) + 3 * gap + pad + 14 * px(19) + px(6) + px(36);
+            const int fixedHeight = px(82) + px(32) + 4 * px(29) + 3 * gap + pad + 14 * px(19) + px(6) + px(36);
             const int row = std::clamp((height - fixedHeight) / 6, px(30), px(40));
             sidebar = {0, px(52), image.x, std::max(0, height - px(52))};
             // Reserve room for all 14 file and color rows, including optional fields.
@@ -760,6 +798,14 @@ namespace ifap
                 theme::button(ui, r, label, tint, active, enabled, points, icon);
                 return r;
             };
+            auto toggle = [&](Rect r, const char* label, iris::Color tint, bool active,
+                              bool enabled = true, int points = 12)
+            {
+                if (!visibleButton(r))
+                    return Rect {};
+                theme::toggle(ui, r, label, tint, active, enabled, points);
+                return r;
+            };
             const int left = px(10);
             const int width = image.x - 2 * left;
             const int half = (width - pad) / 2;
@@ -778,11 +824,7 @@ namespace ifap
                                 options.alpha == AlphaMode::Straight ? "Straight" : "Premultiplied";
             const int toggleWidth = std::min(half, px(76));
             const bool blend = options.blend && !options.mask;
-            blendButton = {left, top, toggleWidth, px(26)};
-            if (visibleButton(blendButton))
-                theme::toggle(ui, blendButton, "Blend", theme::orchid, blend, !options.mask);
-            else
-                blendButton = {};
+            blendButton = toggle({left, top, toggleWidth, px(26)}, "Blend", theme::orchid, blend, !options.mask);
             alphaModeButton = button({left + toggleWidth + pad, top, width - pad - toggleWidth, px(26)},
                                      label, theme::orchid, false, blend);
 
@@ -792,6 +834,10 @@ namespace ifap
             top += px(29);
             rotateCCW = button({left, top, half, px(26)}, "↺  Q", theme::butter, false, true, 17);
             rotateCW = button({right, top, half, px(26)}, "↻  W", theme::butter, false, true, 17);
+
+            top += px(29);
+            flipX = toggle({left, top, half, px(26)}, "↔  X", theme::butter, options.mirrorX, true, 16);
+            flipY = toggle({right, top, half, px(26)}, "↕  Y", theme::butter, options.mirrorY, true, 16);
 
             top += px(29) + gap;
             graphButton = button({left, top, width, row - px(3)}, "Usage graph", theme::seafoam,
@@ -810,7 +856,10 @@ namespace ifap
         }
 
         if (mode != Mode::View)
+        {
             drawFiles(ui, extent, files, previewState);
+            folders.draw(ui, width);
+        }
 
         canvas.draw({ 0, 0, width, px(52) }, c.panel);
         canvas.draw({ px(15), px(16), px(4), px(20) }, c.yellow);
@@ -879,7 +928,7 @@ namespace ifap
         const auto& c = ui.colors;
         auto& canvas = ui.canvas;
         const bool grid = mode == Mode::Grid;
-        if (!count)
+        if (showWelcome())
         {
             canvas.preview({0, 0, width, height}, extent);
             const Rect box = instructionBox;
@@ -887,15 +936,22 @@ namespace ifap
                      c.white, std::clamp(int(box.w / (19 * scale)), 10, 16), true);
         }
 
+        if (!entryCount() && !showWelcome())
+        {
+            ui.label(width / 2, area.y + area.h / 2, files.isRunning() ? "Reading folder…" :
+                     folders.children ? "No images or subfolders." : "Cannot read folder",
+                     c.muted, 14, true);
+        }
         const bool small = grid && gridSize == 0;
         const int pad = px(small ? 3 : grid && gridSize == 2 ? 8 : 5);
         const size_t end = visibleEnd();
         for (size_t row = firstRow * columns; row < end; ++row)
         {
-            const size_t i = fileAt(row);
+            const bool folder = row < folders.size();
+            const size_t i = folder ? size_t(-1) : fileAt(row - folders.size());
             Rect r = cell(row);
-            const bool tagged = tags.contains(i);
-            const bool current = i == selected;
+            const bool tagged = !folder && tags.contains(i);
+            const bool current = row == entryPosition();
             const auto background = tagged ? c.yellow : grid ? c.ink : current ? c.hover : c.panel;
             const auto ink = tagged ? c.ink : c.white;
             if (current)
@@ -903,14 +959,18 @@ namespace ifap
             const int gap = grid ? pad : px(2);
             r = { r.x + gap, r.y + gap, r.w - 2 * gap, r.h - 2 * gap };
             canvas.draw(r, background);
-            auto name = files[i];
+            std::string name = folder ? (folders.isParent(row) ? ".." : folders.child(row).name) : files[i];
+            if (folder && name.ends_with('/'))
+                name.pop_back();
             if (grid)
             {
                 Rect photo { r.x + pad, r.y + pad, r.w - 2 * pad, r.h - px(small ? 23 : 36) };
                 if (tagged)
                     canvas.draw(photo, c.ink);
-                auto region = thumbnails.find(i);
-                if (region && region->w)
+                auto region = folder ? nullptr : thumbnails.find(i);
+                if (folder)
+                    folders.drawIcon(ui, photo, row);
+                else if (region && region->w)
                     canvas.atlas(photo, *region);
                 else if (photo.y + photo.h / 2 >= area.y && photo.y + photo.h / 2 < area.y + area.h)
                     ui.label(photo.x + photo.w / 2, photo.y + photo.h / 2,
@@ -919,11 +979,14 @@ namespace ifap
                 int inset = px(small ? 4 : 9);
                 if (r.y + r.h >= area.y + labelHeight && r.y + r.h <= area.y + area.h)
                     ui.caption({ r.x + inset, r.y + r.h - labelHeight, r.w - 2 * inset, labelHeight },
-                               filesystem::removePath(name), ink, small ? 11 : 13);
+                               folder ? name : filesystem::removePath(name), ink, small ? 11 : 13);
             }
             else
             {
-                ui.label(r.x + pad, r.y + r.h / 2, fmt::format("{}", row + 1), tagged ? ink : c.muted, 11);
+                if (folder)
+                    folders.drawIcon(ui, {r.x + pad, r.y + px(3), px(29), r.h - px(6)}, row);
+                else
+                    ui.label(r.x + pad, r.y + r.h / 2, fmt::format("{}", row - folders.size() + 1), tagged ? ink : c.muted, 11);
                 ui.caption({ r.x + px(50), r.y, r.w - px(60), r.h }, name, ink);
             }
         }
@@ -936,7 +999,27 @@ namespace ifap
         ui.scrollbar(scrollbar, { trackX, area.y, px(8), area.h },
                      grid ? gridRow : double(firstRow), rows, double(lastRow()));
         preview = {};
-        if (!grid && count)
+        if (!grid && folders.selected)
+        {
+            const size_t row = *folders.selected;
+            const int left = area.x + area.w + px(20);
+            const int w = width - left - px(14);
+            const bool parent = folders.isParent(row);
+            const int summaryHeight = parent ? 0 : px(32);
+            const int bottom = folders.drawIcon(ui, {left, area.y, w, area.h - px(36) - summaryHeight}, row);
+            if (!parent && bottom > area.y)
+            {
+                const auto& stats = folderStats;
+                const auto summary = stats.state == FolderStats::Counting ? "Counting images…" :
+                                     stats.state == FolderStats::Unavailable ? "Size unavailable" :
+                                     fmt::format("{} {}  ·  {}", stats.images, stats.images == 1 ? "image" : "images",
+                                                 fileSize(stats.bytes));
+                ui.label(left + w / 2, bottom + summaryHeight / 2, summary, c.lavender, 14, true);
+            }
+            ui.caption({left, area.y + area.h - px(32), w, px(32)},
+                       parent ? folders.parent : folders.child(row).name, c.white, 14);
+        }
+        else if (!grid && count)
         {
             const int left = area.x + area.w + px(20);
             preview = { left, area.y, width - left - px(14), area.h - px(36) };
@@ -953,8 +1036,8 @@ namespace ifap
         }
         canvas.draw({0, height - px(32), width, px(32)}, c.panel);
         ui.caption({px(16), height - px(32), width - px(32), px(32)},
-                   grid ? "1 2 3   Size     ·     Ctrl + wheel   Resize     ·     Click   View     ·     Space   Toggle tag     ·     Enter   Image only     ·     V   View     ·     L   List"
-                        : "↑ ↓ or click   Select     ·     Click preview   View     ·     Space   Tag and advance     ·     Enter   Image only     ·     G   Grid",
+                   grid ? "Click or Enter   Open folder     ·     U   Up     ·     1 2 3   Size     ·     Ctrl + wheel   Resize     ·     Click   View     ·     Space   Toggle tag     ·     Enter   Image only     ·     V   View     ·     L   List"
+                        : "Click or Enter   Open folder     ·     U   Up     ·     ↑ ↓ or click   Select     ·     Click preview   View     ·     Space   Tag and advance     ·     Enter   Image only     ·     G   Grid",
                    c.muted, 12);
     }
 }

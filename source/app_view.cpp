@@ -115,7 +115,7 @@ namespace ifap
             m_texture_cache.setPrefetchDirection(m_nav_direction);
         }
         m_current_index = modulo(index, count);
-        m_options.quarterTurns = 0;
+        m_options.resetOrientation();
         m_nav_pending = false;
         m_pending_nav_index = m_current_index;
         m_last_nav_commit_ms = mango::Time::ms();
@@ -289,7 +289,7 @@ namespace ifap
         auto request = sourceImage();
         if (m_browser.mode == Mode::View)
         {
-            request.orientation = request.orientation.rotated(m_options.quarterTurns);
+            request.orientation = request.orientation.rotated(m_options.quarterTurns, m_options.mirrorX, m_options.mirrorY);
             if (m_options.quarterTurns & 1)
                 std::swap(request.width, request.height);
         }
@@ -476,6 +476,13 @@ namespace ifap
     void AppView::mode(Mode next, bool toggle)
     {
         interruptIdle();
+        if (next == Mode::View && m_browser.mode != Mode::View)
+        {
+            const ImageFileIndexer& files = m_texture_cache;
+            if (!files.size())
+                return;
+            m_restoreFile.clear();
+        }
         if (m_browser.mode == Mode::View)
             m_browser.selected = m_current_index;
         m_dragOverview = false;
@@ -490,7 +497,7 @@ namespace ifap
             m_browser.switchTo(next);
         if (m_browser.mode == Mode::List)
             m_texture_cache.setPrefetchDirection(m_nav_direction);
-        if (m_browser.mode != Mode::Grid && (!m_current_task || m_current_index != m_browser.selected))
+        if (m_browser.mode != Mode::Grid && !m_browser.folders.selected && (!m_current_task || m_current_index != m_browser.selected))
             commitNavigation(m_browser.selected);
         requestRedraw();
     }
@@ -499,7 +506,7 @@ namespace ifap
     {
         if (!m_browser.scrollInput(event))
             return false;
-        if (m_browser.mode == Mode::List && m_browser.selected != m_current_index)
+        if (m_browser.mode == Mode::List && !m_browser.folders.selected && m_browser.selected != m_current_index)
             commitNavigation(m_browser.selected);
         requestRedraw();
         return true;
@@ -508,7 +515,8 @@ namespace ifap
     void AppView::onMouseMove(int x, int y)
     {
         auto overControl = [&] {
-            return m_browser.overScrollbar() || m_browser.tab() >= 0 || m_browser.filter() >= 0 ||
+            return (m_browser.mode != Mode::View && m_browser.folders.overToggle(m_browser.x, m_browser.y)) ||
+                   m_browser.overScrollbar() || m_browser.tab() >= 0 || m_browser.filter() >= 0 ||
                    m_browser.control() != KEYCODE_NONE || m_browser.overGraph() || m_browser.overAdjustments();
         };
         bool wasOverControl = overControl();
@@ -546,6 +554,12 @@ namespace ifap
         if (button == MOUSEBUTTON_X1 && count > 0)
         {
             mode(m_browser.backTarget());
+            return;
+        }
+        if (m_browser.mode != Mode::View && button == MOUSEBUTTON_LEFT && count == 1 &&
+            m_browser.folders.overToggle(x, y))
+        {
+            folderAction(m_browser.folders.hidden.contains(x, y) ? FolderBar::Action::Hidden : FolderBar::Action::Recursive);
             return;
         }
         if (button == MOUSEBUTTON_LEFT &&
@@ -586,10 +600,12 @@ namespace ifap
         }
         if (m_browser.mode != Mode::View)
         {
+            if (count)
+                m_restoreFile.clear();
             if (button == MOUSEBUTTON_WHEEL)
             {
                 m_browser.scroll(count);
-                if (m_browser.mode == Mode::List && m_browser.selected != m_current_index)
+                if (m_browser.mode == Mode::List && !m_browser.folders.selected && m_browser.selected != m_current_index)
                     commitNavigation(m_browser.selected);
             }
             if (button == MOUSEBUTTON_LEFT && count == 1)
@@ -599,19 +615,19 @@ namespace ifap
                     requestRedraw();
                     return;
                 }
-                const size_t index = m_browser.hit();
-                if (m_browser.overPreview() || (m_browser.mode == Mode::Grid && index != size_t(-1)))
+                const size_t entry = m_browser.hit();
+                if (entry != size_t(-1))
                 {
-                    // point() already selected the tile under the pointer.
+                    m_browser.selectEntry(entry);
+                    if (m_browser.folders.selected)
+                        folderAction(FolderBar::Action::Open);
+                    else if (m_browser.mode == Mode::Grid)
+                        mode(Mode::View);
+                    else if (m_browser.selected != m_current_index)
+                        commitNavigation(m_browser.selected);
+                }
+                else if (m_browser.overPreview())
                     mode(Mode::View);
-                    return;
-                }
-                if (m_browser.mode == Mode::List && index != size_t(-1))
-                {
-                    m_browser.selected = index;
-                    if (index != m_current_index)
-                        commitNavigation(index);
-                }
             }
             requestRedraw();
             return;
@@ -692,9 +708,10 @@ namespace ifap
 
     void AppView::stepBrowser(Keycode code)
     {
+        m_restoreFile.clear();
         m_browser.step(code);
         // Grid needs only the highlighted tile. Open the full image on demand.
-        if (m_browser.mode == Mode::List && m_browser.selected != m_current_index)
+        if (m_browser.mode == Mode::List && !m_browser.folders.selected && m_browser.selected != m_current_index)
             commitNavigation(m_browser.selected);
     }
 
@@ -715,6 +732,19 @@ namespace ifap
     void AppView::onKeyPress(Keycode code, u32 mask)
     {
         interruptIdle();
+        if (m_browser.mode != Mode::View && !mask)
+        {
+            if (code == KEYCODE_U && !m_browser.folders.parent.empty())
+            {
+                folderAction(FolderBar::Action::Up);
+                return;
+            }
+            if (code == KEYCODE_O && m_browser.folders.path.empty())
+            {
+                folderAction(FolderBar::Action::Browse);
+                return;
+            }
+        }
         if (m_browser.gridSizeKey(code))
         {
             requestRedraw();
@@ -729,7 +759,7 @@ namespace ifap
             {
                 m_nav_pending = false;
                 m_current_index = m_browser.selected;
-                m_options.quarterTurns = 0;
+                m_options.resetOrientation();
                 m_current_task = m_texture_cache.peekTask(m_current_index);
                 m_awaiting_display = false;
                 // Grid only needs the atlas. List needs the selected preview,
@@ -775,14 +805,30 @@ namespace ifap
                 break;
             case KEYCODE_G: mode(Mode::Grid); break;
             case KEYCODE_L: mode(Mode::List); break;
+            case KEYCODE_X:
+            case KEYCODE_Y:
             case KEYCODE_Q:
             case KEYCODE_W:
                 if (!mask && m_browser.mode == Mode::View && m_current_task)
                 {
-                    const bool clockwise = code == KEYCODE_W;
-                    m_options.quarterTurns = (m_options.quarterTurns + (clockwise ? 1 : 3)) % 4;
-                    m_translate = clockwise ? float32x2(-m_translate.y, m_translate.x)
-                                            : float32x2(m_translate.y, -m_translate.x);
+                    if (code == KEYCODE_X)
+                    {
+                        m_options.mirrorX = !m_options.mirrorX;
+                        m_translate.x = -m_translate.x;
+                    }
+                    else if (code == KEYCODE_Y)
+                    {
+                        m_options.mirrorY = !m_options.mirrorY;
+                        m_translate.y = -m_translate.y;
+                    }
+                    else
+                    {
+                        const bool clockwise = code == KEYCODE_W;
+                        m_options.quarterTurns = (m_options.quarterTurns + (clockwise ? 1 : 3)) % 4;
+                        std::swap(m_options.mirrorX, m_options.mirrorY);
+                        m_translate = clockwise ? float32x2(-m_translate.y, m_translate.x)
+                                                : float32x2(m_translate.y, -m_translate.x);
+                    }
                     m_overview = {};
                     m_dragOverview = false;
                     m_until = Time::ms() + 1500;
@@ -794,14 +840,17 @@ namespace ifap
                 if (!m_enterDown)
                 {
                     m_enterDown = true;
-                    mode(Mode::View, true);
+                    if (m_browser.mode != Mode::View && m_browser.folders.selected)
+                        folderAction(FolderBar::Action::Open);
+                    else
+                        mode(Mode::View, true);
                 }
                 break;
             case KEYCODE_V:
                 mode(Mode::View);
                 break;
             case KEYCODE_SPACE:
-                if (!m_spaceDown && m_browser.mode != Mode::View)
+                if (!m_spaceDown && m_browser.mode != Mode::View && !m_browser.folders.selected)
                 {
                     m_spaceDown = true;
                     m_browser.toggleTag();
@@ -886,6 +935,100 @@ namespace ifap
         }
     }
 
+    bool AppView::loadPath(const std::string& path, IndexOptions options, size_t& index,
+                           std::shared_ptr<filesystem::Path> base)
+    {
+        interruptIdle();
+        try
+        {
+            index = m_texture_cache.setCurrentPath(path, options, std::move(base));
+        }
+        catch (const std::exception& e)
+        {
+            printLine(Print::Warning, "Opening {}: {}", path, e.what());
+            m_browser.folderError();
+            requestRedraw();
+            return false;
+        }
+        m_restoreFile.clear();
+        m_current_task.reset();
+        m_options.resetOrientation();
+        resetTransformation();
+        m_browser.reset(index == -1u ? 0 : index);
+        m_browser.folders.reset(m_texture_cache.path()->pathname(), options);
+        m_current_index = 0;
+        m_awaiting_display = false;
+        m_nav_pending = false;
+        m_browserKey = KEYCODE_NONE;
+        requestRedraw();
+        return true;
+    }
+
+    void AppView::folderAction(FolderBar::Action action)
+    {
+        using Action = FolderBar::Action;
+        const auto& bar = m_browser.folders;
+        if (action == Action::Open && bar.isParent(*bar.selected))
+            action = Action::Up;
+        auto options = bar.options;
+        const bool rescan = action == Action::Recursive || action == Action::Hidden;
+        if (action == Action::Recursive)
+            options.recursive = !options.recursive;
+        if (action == Action::Hidden)
+            options.showHidden = !options.showHidden;
+        if (rescan && bar.path.empty())
+        {
+            m_browser.folders.options = options;
+            requestRedraw();
+            return;
+        }
+
+        FolderPosition here {m_texture_cache.path(), m_browser.scrollRow()};
+        std::shared_ptr<filesystem::Path> base;
+        std::string path, highlight, file;
+        const bool returning = action == Action::Up && !m_parents.empty();
+        switch (action)
+        {
+            case Action::Open:
+                base = here.root;
+                path = bar.child(*bar.selected).name;
+                break;
+            case Action::Up:
+                highlight = bar.path.substr(bar.parent.size());
+                if (returning)
+                    base = m_parents.back().root;
+                else
+                    path = bar.parent;
+                break;
+            case Action::Recursive:
+            case Action::Hidden:
+                base = here.root;
+                if (bar.selected)
+                    highlight = bar.isParent(*bar.selected) ? ".." : bar.child(*bar.selected).name;
+                else
+                    file = static_cast<const ImageFileIndexer&>(m_texture_cache)[m_browser.selected];
+                break;
+            case Action::Browse: path = "./"; break;
+        }
+        size_t index;
+        if (!loadPath(path, options, index, std::move(base)))
+            return;
+        if (action == Action::Open)
+            m_parents.push_back(std::move(here));
+        if (returning)
+        {
+            m_browser.folders.restoreRow = m_parents.back().row;
+            m_parents.pop_back();
+        }
+        if (rescan)
+        {
+            m_restoreFile = std::move(file);
+            m_restoreRow = here.row;
+            m_browser.folders.restoreRow = here.row;
+        }
+        m_browser.folders.highlight = std::move(highlight);
+    }
+
     void AppView::onDropFiles(const FileIndex& fileIndex)
     {
         namespace fs = std::filesystem;
@@ -918,17 +1061,20 @@ namespace ifap
                 name += '/';
         }
 
-        interruptIdle();
-        m_current_task.reset();
-        m_options.quarterTurns = 0;
-        const size_t index = m_texture_cache.setCurrentPath(name);
-        m_browser.reset(index == -1u ? 0 : index);
-        m_current_index = 0;
-        m_awaiting_display = false;
-        m_nav_pending = false;
-        requestRedraw();
         const bool folder = directory || name.back() == '/' || name.back() == '\\' ||
             filesystem::Mapper::isCustomMapper(name);
+        auto options = m_browser.folders.options;
+        // An explicitly opened dotfile must be present in the image index.
+        if (!folder && filesystem::removePath(name).starts_with('.'))
+            options.showHidden = true;
+        size_t index;
+        if (!loadPath(name, options, index))
+        {
+            if (!m_texture_cache.path())
+                mode(Mode::Grid);
+            return;
+        }
+        m_parents.clear();
         if (folder || index == -1u)
             mode(Mode::Grid);
         else
@@ -1036,8 +1182,6 @@ namespace ifap
         const int beforeHeight = m_renderer.swapchainHeight();
         if (m_browser.prepare(m_renderer, m_texture_cache, m_window.getContentScale()))
             m_window.requestFrameIn(0.008);
-        else if (files.isRunning())
-            m_window.requestFrameIn(0.060);
 
         const float background = m_browser.showWelcome() ? 0.0f : theme::background;
         const bool frame_active = m_renderer.beginFrame(background, background, background, 1.0f);
@@ -1054,7 +1198,7 @@ namespace ifap
         m_overview = {};
         if (frame_active && m_browser.showWelcome())
             m_browser.drawWelcome(m_renderer);
-        else if (frame_active && m_browser.mode != Mode::Grid)
+        else if (frame_active && m_browser.mode != Mode::Grid && !m_browser.folders.selected)
         {
             ImageDrawRequest request = makeDrawRequest();
             hdr = request.needs_tonemap;
@@ -1162,7 +1306,27 @@ namespace ifap
 
         const ImageFileIndexer& indexer = m_texture_cache;
 
-        if (indexer.size() > 0 && m_current_index < indexer.size())
+        // A scan can publish the first image after the List preview check
+        // but before drawing the rows. Keep a follow-up frame in that case.
+        const bool scanning = indexer.isRunning();
+        if (!m_restoreFile.empty() && !scanning)
+        {
+            const size_t index = indexer.find(m_restoreFile);
+            if (index != -1u)
+                m_browser.restore(indexer, index, m_restoreRow);
+            m_restoreFile.clear();
+        }
+        if (m_browser.mode == Mode::List && !m_browser.folders.selected && indexer.size() &&
+            (!m_current_task || m_current_index != m_browser.selected))
+            commitNavigation(m_browser.selected);
+
+        const auto& folders = m_browser.folders;
+        if (folders.selected)
+        {
+            const size_t row = *folders.selected;
+            m_window.setTitle(folders.isParent(row) ? folders.parent : folders.path + folders.child(row).name);
+        }
+        else if (indexer.size() > 0 && m_current_index < indexer.size())
         {
             std::string filename = indexer[m_current_index];
             std::string title = fmt::format("[{} / {}] {}",
@@ -1234,6 +1398,10 @@ namespace ifap
         const bool defer_present = viewing && m_awaiting_display && m_current_task &&
             m_current_task->isDecoding() && !nav_held &&
             pending_bytes < (256ull << 20) && !m_browser.hasThumbnail(m_current_index);
+        // Schedule before drawing so Grid can still request a faster frame
+        // for scrolling or thumbnail uploads.
+        if (scanning && !isExitRequested())
+            m_window.requestFrameIn(indexer.isRunning() ? 0.060 : 0.0);
         if (m_debug)
             updateUsageGraph();
         if (!defer_present)
@@ -1261,7 +1429,8 @@ namespace ifap
             auto remaining = double(m_until) - double(Time::ms());
             m_window.requestFrameIn(remaining > 200 ? (remaining - 200) / 1000 : 0.016);
         }
-        else if (!isExitRequested())
+        // An idle timer would replace the scan deadline and skip List rendering.
+        else if (!scanning && !isExitRequested())
             warmGrid();
     }
 
