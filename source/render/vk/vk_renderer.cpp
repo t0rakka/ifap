@@ -38,6 +38,10 @@ namespace ifap
             float ceiling;
             float accent[3];
             float tile[4];
+            float viewport[2];
+            float headroom;
+
+            bool operator==(const ProcessingPushConstants&) const = default;
         };
 
         struct SolidPushConstants
@@ -48,7 +52,7 @@ namespace ifap
 
         static_assert(offsetof(ProcessingPushConstants, texScale) == 16);
         static_assert(offsetof(ProcessingPushConstants, tile) == 64);
-        static_assert(sizeof(ProcessingPushConstants) == 80);
+        static_assert(offsetof(ProcessingPushConstants, headroom) == 88);
 
         constexpr VkFormat kProcessingFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 
@@ -246,14 +250,11 @@ namespace ifap
         VkPipeline m_histogramBuild = VK_NULL_HANDLE;
         VkPipeline m_histogramDraw = VK_NULL_HANDLE;
         BufferAllocation m_bins;
-        static constexpr int histogramRemap = 1024;
-        static constexpr int histogramRemapPass = 2048;
         struct HistogramKey
         {
             TextureHandle texture;
             u64 upload;
-            int flags;
-            float gain;
+            ProcessingPushConstants image;
             bool operator==(const HistogramKey&) const = default;
         };
         HistogramKey m_histogramKey {};
@@ -381,7 +382,7 @@ namespace ifap
         size_t submitUploadRegions(GpuTexture& texture, const TextureRegionUpload* regions, size_t count);
         void clearTexture(GpuTexture& texture);
         VkSampler selectSampler(TextureFilter filter) const;
-        void recordHistogram(VkCommandBuffer cmd, VkDescriptorSet set, int width, int height, int flags);
+        void recordHistogram(VkCommandBuffer cmd, VkDescriptorSet set, ProcessingPushConstants push);
         bool recordDraw(const ImageDrawRequest& request, GpuTexture* atlas = nullptr);
         void recordSolidRect(int x, int y, int width, int height, float r, float g, float b, float a);
         void ensureProcessingRendering();
@@ -1464,16 +1465,32 @@ namespace ifap
     {
         Compiler compiler;
 
-        auto compile = [&](const char* name, ShaderStage stage)
+        auto readShader = [](const char* name)
         {
             const std::string filename = std::string("shaders/") + name;
             filesystem::File file(assets::data(), filename);
             if (!file.size())
                 MANGO_EXCEPTION("Empty shader file: {}", filename);
-            std::string_view source(reinterpret_cast<const char*>(file.data()), size_t(file.size()));
+            return std::string(reinterpret_cast<const char*>(file.data()), size_t(file.size()));
+        };
+        const auto imageSampling = readShader("image.glsl");
+        auto compile = [&](const char* name, ShaderStage stage)
+        {
+            auto source = readShader(name);
+            constexpr std::string_view include = "#include \"image.glsl\"";
+            if (auto pos = source.find(include); pos != std::string::npos)
+                source.replace(pos, include.size(), imageSampling);
+            if (std::string_view(name).starts_with("histogram."))
+            {
+                // Use the resolve's shoulder but keep the graph in linear
+                // BT.709 until it chooses its own sRGB or EV axis.
+                OutputTransformOptions options;
+                options.tonemap = TonemapMode::Photographic;
+                source += getOutputTransformGLSL({kProcessingFormat, VK_COLOR_SPACE_BT709_LINEAR_EXT}, options);
+            }
             Shader shader = compiler.compile(source, stage);
             if (!shader)
-                MANGO_EXCEPTION("Failed to compile {}: {}", filename, shader.log);
+                MANGO_EXCEPTION("Failed to compile {}: {}", name, shader.log);
             return shader;
         };
 
@@ -1515,7 +1532,7 @@ namespace ifap
 
     void VKRenderer::Impl::createDescriptorResources()
     {
-        m_bins = m_allocator->createBuffer((3 * 1024 + 2) * sizeof(u32),
+        m_bins = m_allocator->createBuffer((3 * 1024 + 3) * sizeof(u32),
             VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemoryUsage::GpuOnly);
         constexpr VkShaderStageFlags stages = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
         VkDescriptorSetLayoutBinding bindings[] = {
@@ -1816,7 +1833,7 @@ namespace ifap
         output->resolve(commandBuffer, swapchain(), imageIndex, &options);
     }
 
-    void VKRenderer::Impl::recordHistogram(VkCommandBuffer cmd, VkDescriptorSet set, int width, int height, int flags)
+    void VKRenderer::Impl::recordHistogram(VkCommandBuffer cmd, VkDescriptorSet set, ProcessingPushConstants push)
     {
         // Bins stay on the graphics queue. Retire the preceding graph read
         // before clearing, then publish the compute writes to the graph draw.
@@ -1839,15 +1856,17 @@ namespace ifap
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_histogramBuild);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_processingPipelineLayout,
                                 0, 1, &set, 0, nullptr);
+        int width = int(push.viewport[0]);
+        int height = int(push.viewport[1]);
         vkCmdDispatch(cmd, (std::min(width, 1024) + 63) / 64, (std::min(height, 1024) + 31) / 32, 1);
-        if (flags & histogramRemap)
+        if (!(push.flags & (1 | 32)) && push.gain > 1.0f)
         {
-            // Resample the accumulated 8-bit levels once per channel.
+            // Filter the SDR graph once per histogram update, one group per channel.
             sync(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
-            flags |= histogramRemapPass;
+            push.flags |= 4096;
             constexpr auto stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
-            vkCmdPushConstants(cmd, m_processingPipelineLayout, stages, offsetof(ProcessingPushConstants, flags), sizeof(flags), &flags);
+            vkCmdPushConstants(cmd, m_processingPipelineLayout, stages, 0, sizeof(push), &push);
             vkCmdDispatch(cmd, 3, 1, 1);
         }
         sync(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
@@ -1935,24 +1954,29 @@ namespace ifap
         push.ceiling = std::exp2(request.adjustments.headroom);
         if (request.adjustments.clipping)
             push.flags |= 16;
+        // Keep the histogram axis tied to the source as exposure crosses zero.
         if (request.needs_tonemap)
-            push.flags |= 32; // HDR source, independent of the display
+            push.flags |= 32;
 
         VkCommandBuffer commandBuffer = frameCommandBuffer(imageIndex);
 
         constexpr auto stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
         const bool histogram = !atlas && request.histogram.width > 0 && request.histogram.height > 0;
-        if (histogram && !request.showAlpha && !request.needs_tonemap && push.gain != 1.0f &&
-            texture->format == PixelFormat::RGBA8_SRGB)
-            push.flags |= histogramRemap;
         if (!atlas)
         {
-            HistogramKey key {request.texture, texture->last_upload_value, push.flags & (7 | 32), request.showAlpha ? 1.0f : push.gain};
+            push.viewport[0] = request.viewport.width;
+            push.viewport[1] = request.viewport.height;
+            if (m_content_needs_tonemap)
+                push.headroom = isHDR(swapchain().getSurfaceFormat())
+                    ? swapchain().getDisplayInfo().currentHeadroom : 1.0f;
+
+            // Include the complete image transform, filter and display headroom.
+            HistogramKey key {request.texture, texture->last_upload_value, push};
             if (histogram && key != m_histogramKey)
             {
                 beginCommandBufferRecording();
                 vkCmdPushConstants(commandBuffer, m_processingPipelineLayout, stages, 0, sizeof(push), &push);
-                recordHistogram(commandBuffer, descriptor, texture->width, texture->height, push.flags);
+                recordHistogram(commandBuffer, descriptor, push);
                 m_histogramKey = key;
             }
             beginProcessingRendering();
@@ -2006,8 +2030,10 @@ namespace ifap
         if (histogram)
         {
             push.flags &= ~(64 | 128 | 256); // Histogram uses the same vertex shader.
-            if (request.logHistogram)
+            if (request.histogramMode == HistogramMode::Log)
                 push.flags |= 512;
+            if (request.histogramMode == HistogramMode::Auto)
+                push.flags |= 1024;
             push.accent[0] = theme::accent.x;
             push.accent[1] = theme::accent.y;
             push.accent[2] = theme::accent.z;
@@ -2017,6 +2043,20 @@ namespace ifap
             vkCmdSetViewport(commandBuffer, 0, 1, &request.histogram);
             vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_histogramDraw);
             vkCmdDraw(commandBuffer, 4, 1, 0, 0);
+
+            if (request.histogramMode == HistogramMode::Auto)
+            {
+                // Iris samples these two hidden scene pixels into the scale
+                // button. The mode stays on the GPU and matches this frame.
+                VkViewport lights {request.histogram.x, request.histogram.y - 1, 2, 1, 0, 1};
+                push.flags |= 2048;
+                push.accent[0] = theme::green.x;
+                push.accent[1] = theme::green.y;
+                push.accent[2] = theme::green.z;
+                vkCmdPushConstants(commandBuffer, m_processingPipelineLayout, stages, 0, sizeof(push), &push);
+                vkCmdSetViewport(commandBuffer, 0, 1, &lights);
+                vkCmdDraw(commandBuffer, 4, 1, 0, 0);
+            }
         }
         if (atlas)
         {

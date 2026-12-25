@@ -1,127 +1,123 @@
 #version 450
 
-layout(local_size_x = 16, local_size_y = 8) in;
-layout(binding = 0) uniform sampler2D source;
-layout(std430, binding = 1) buffer Histogram { uint bins[3 * 1024]; uint peak; uint interiorPeak; };
-layout(push_constant) uniform Push
-{
-    layout(offset = 28) int flags;
-    layout(offset = 40) float gain;
-} pc;
+#include "image.glsl"
 
+layout(local_size_x = 16, local_size_y = 8) in;
+layout(std430, binding = 1) buffer Histogram { uint bins[3 * 1024]; uint peak; uint samples; uint interiorPeak; };
 shared uint localBins[3 * 1024];
 
-// Source-space positions of the 255 boundaries between exposed SDR codes.
-// Mapping boundaries back through the transfer curve accounts for the large
-// change in slope near black at high gain.
-float sourceEdge(uint i)
+// Provided by Mango's output transform, with linear BT.709 output so
+// that the axes are independent of the swapchain's display encoding.
+vec4 encodeOutput(vec4 color, float headroom);
+
+// Distribute each SDR sample between adjacent codes. With 8 fractional
+// bits even 1024 x 1024 identical samples fit in a 32-bit counter.
+void addCode(uint offset, float code)
 {
-    float s = (float(i) + 0.5) / 255.0;
-    float linear = (s <= 0.04045 ? s / 12.92 : pow((s + 0.055) / 1.055, 2.4)) / pc.gain;
-    return 255.0 * (linear <= 0.0031308 ? 12.92 * linear : 1.055 * pow(linear, 1.0 / 2.4) - 0.055);
+    uint fixedCode = uint(round(clamp(code, 0.0, 1.0) * (255.0 * 256.0)));
+    uint i = offset + (fixedCode >> 8);
+    uint fraction = fixedCode & 255u;
+    atomicAdd(localBins[i], 256u - fraction);
+    if (fraction != 0u)
+        atomicAdd(localBins[i + 1u], fraction);
 }
 
-// Integral of a unit-area quadratic B-spline. Differences of this cubic
-// give the fraction of a source sample covered by each destination bin.
-float cumulative(float x)
+void recordPeak(uint i, uint n)
 {
-    float t = max(1.5 - abs(x), 0.0);
-    float tail = t * t * t / 6.0;
-    if (abs(x) < 0.5)
-        return 0.5 + x * (0.75 - x * x / 3.0);
-    return x < 0.0 ? tail : 1.0 - tail;
+    atomicMax(peak, n);
+    if (i > 0u && i < 255u)
+        atomicMax(interiorPeak, n);
 }
 
-// One workgroup per channel. Read the complete source histogram before
-// replacing it in place. Fractional counts stay in float, even when a
-// single dark source level spans more than a hundred output columns.
-void remapChannel(uint id)
+// Positive exposure expands the spacing of quantized sRGB levels roughly
+// by gain^(1/2.4). Reconstruct only the plot in unused SDR buffer space.
+// Keep black and white isolated so clipping cannot spill into nearby tones.
+void filterChannel(uint id)
 {
-    uint offset = 256u * gl_WorkGroupID.x;
-    localBins[id] = bins[offset + id];
-    localBins[id + 128u] = bins[offset + id + 128u];
-    memoryBarrierBuffer();
-    barrier();
-
+    uint base = gl_WorkGroupID.x * 256u;
+    float sigma = clamp(1.05 * (pow(pc.gain, 1.0 / 2.4) - 1.0), 0.125, 16.0);
+    int radius = int(ceil(3.0 * sigma));
     for (uint i = id; i < 256u; i += 128u)
     {
-        float lo = i == 0u ? -2.0 : sourceEdge(i - 1u);
-        float hi = i == 255u ? 257.0 : sourceEdge(i);
-        // True black remains black. White stays white under positive EV.
-        float n = i == 0u ? float(localBins[0]) : 0.0;
-        if (pc.gain > 1.0 && i == 255u)
-            n += float(localBins[255]);
-        int first = max(1, int(ceil(lo - 1.5)));
-        int last = min(pc.gain > 1.0 ? 254 : 255, int(floor(hi + 1.5)));
-        for (int j = first; j <= last; ++j)
+        uint n = bins[base + i];
+        if (i > 0u && i < 255u)
         {
-            float weight = cumulative(hi - float(j)) - cumulative(lo - float(j));
-            n += float(localBins[j]) * max(weight, 0.0);
+            float sum = 0.0;
+            float weight = 0.0;
+            for (int j = max(1, int(i) - radius); j <= min(254, int(i) + radius); ++j)
+            {
+                float d = float(j - int(i)) / sigma;
+                float w = exp(-0.5 * d * d);
+                sum += w * float(bins[base + uint(j)]);
+                weight += w;
+            }
+            n = uint(round(sum / weight));
         }
-        // Positive IEEE floats sort in the same order as their uint bits.
-        uint value = floatBitsToUint(n);
-        bins[offset + i] = value;
-        atomicMax(peak, value);
-        if (pc.gain > 1.0 && i > 0u && i < 255u)
-            atomicMax(interiorPeak, value);
+        bins[768u + base + i] = n;
+        recordPeak(i, n);
     }
 }
 
 void main()
 {
     uint id = gl_LocalInvocationIndex;
-    if ((pc.flags & 2048) != 0)
+    if ((pc.flags & 4096) != 0)
     {
-        remapChannel(id);
+        filterChannel(id);
         return;
     }
     bool mask = (pc.flags & 1) != 0;
     bool hdr = !mask && (pc.flags & 32) != 0;
-    bool remap = (pc.flags & 1024) != 0;
     uint stride = hdr ? 1024u : 256u;
     uint count = mask ? stride : 3u * stride;
     for (uint i = id; i < count; i += 128)
         localBins[i] = 0;
     barrier();
 
-    // Cap cost for gigapixel sources. Each workgroup covers 64 x 32 samples.
-    ivec2 size = textureSize(source, 0);
-    ivec2 grid = min(size, ivec2(1024));
+    // Invert image.vert at actual viewport pixel centers. Subsample
+    // large views without changing the reconstruction filter footprint.
+    ivec2 grid = min(ivec2(pc.viewport), ivec2(1024));
+    vec2 stepUV = 1.0 / (pc.viewport * pc.uTransform.zw);
+    if ((pc.flags & 64) != 0) stepUV = stepUV.yx;
     for (int y = 0; y < 32; y += 8)
     for (int x = 0; x < 64; x += 16)
     {
         ivec2 p = ivec2(gl_WorkGroupID.xy) * ivec2(64,32) + ivec2(gl_LocalInvocationID.xy) + ivec2(x,y);
         if (any(greaterThanEqual(p, grid))) continue;
-        vec4 c = texelFetch(source, ivec2((vec2(p) + 0.5) * vec2(size) / vec2(grid)), 0);
-        if (!mask && (pc.flags & 2) != 0)
-        {
-            if (c.a <= 0.0) continue;
-            if ((pc.flags & 4) != 0) c.rgb /= c.a;
-        }
+        vec2 pixel = floor((vec2(p) + 0.5) * pc.viewport / vec2(grid)) + 0.5;
+        vec2 pos = (2.0 * pixel / pc.viewport - 1.0) / pc.uTransform.zw - pc.uTransform.xy;
+        if (any(lessThan(pos, vec2(-1))) || any(greaterThanEqual(pos, vec2(1)))) continue;
+        vec2 uv = pos * 0.5 + 0.5;
+        if ((pc.flags & 64) != 0) uv = uv.yx;
+        if ((pc.flags & 128) != 0) uv.x = 1.0 - uv.x;
+        if ((pc.flags & 256) != 0) uv.y = 1.0 - uv.y;
+        vec4 c = sampleImage(uv, stepUV);
+        if (!mask && (pc.flags & 2) != 0 && c.a <= 0.0) continue;
         if (mask)
         {
             atomicAdd(localBins[uint(clamp(c.a * 256.0, 0.0, 255.0))], 1);
         }
         else
         {
-            vec3 rgb = remap ? c.rgb : c.rgb * pc.gain;
-            uvec3 bin;
+            vec3 rgb = encodeOutput(c, pc.headroom).rgb;
             if (hdr)
             {
                 vec3 u = (log2(max(rgb, vec3(1e-8))) + 12.0) / 20.0;
-                bin = uvec3(clamp(u * 1024.0, 0.0, 1023.0));
+                uvec3 bin = uvec3(clamp(u * 1024.0, 0.0, 1023.0));
+                atomicAdd(localBins[bin.r], 1);
+                atomicAdd(localBins[stride + bin.g], 1);
+                atomicAdd(localBins[2u * stride + bin.b], 1);
             }
             else
             {
-                // Undo the sampler's sRGB conversion before rounding to code values.
+                // Report display-referred sRGB codes, including the highlight shoulder.
                 rgb = clamp(rgb, 0.0, 1.0);
                 vec3 srgb = mix(1.055 * pow(rgb, vec3(1.0 / 2.4)) - 0.055,
                                 12.92 * rgb, lessThanEqual(rgb, vec3(0.0031308)));
-                bin = uvec3(round(srgb * 255.0));
+                addCode(0u, srgb.r);
+                addCode(stride, srgb.g);
+                addCode(2u * stride, srgb.b);
             }
-            atomicAdd(localBins[bin.r], 1);
-            atomicAdd(localBins[stride + bin.g], 1);
-            atomicAdd(localBins[2u * stride + bin.b], 1);
         }
     }
     barrier();
@@ -131,10 +127,12 @@ void main()
         if (n != 0)
         {
             uint total = atomicAdd(bins[i], n) + n;
-            if (!remap)
+            if (hdr || mask)
                 atomicMax(peak, total);
-            if (!remap && !mask && !hdr && pc.gain > 1.0 && i % 256u != 0u && i % 256u != 255u)
-                atomicMax(interiorPeak, total);
+            else if (pc.gain <= 1.0)
+                recordPeak(i % stride, total);
+            if (i < stride)
+                atomicAdd(samples, n);
         }
     }
 }

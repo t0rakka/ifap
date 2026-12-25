@@ -1241,7 +1241,7 @@ namespace ifap
                 if (!request.tile.extent.width && view.y + view.h < m_renderer.swapchainHeight())
                 {
                     auto h = m_browser.histogram(view, m_renderer.swapchainHeight());
-                    request.logHistogram = m_options.logHistogram;
+                    request.histogramMode = m_options.histogramMode;
                     request.histogram = {float(h.x), float(h.y), float(h.w), float(h.h), 0, 1};
                 }
             }

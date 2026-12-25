@@ -120,7 +120,7 @@ namespace ifap
             float low, high, step;
         };
         constexpr Slider controls[] = {
-            {&Adjustments::exposure, -10, 10, 0.1f},
+            {&Adjustments::exposure, -10, 10, 0.05f},
             {&Adjustments::sharpen, 0, 2, 0.05f},
             {&Adjustments::headroom, 0, 7, 0.1f},
         };
@@ -179,7 +179,7 @@ namespace ifap
         if (visible() && mode == Mode::View && button == MOUSEBUTTON_LEFT && count && histogramScale.contains(x,y))
         {
             if (count == 1)
-                options.logHistogram = !options.logHistogram;
+                options.histogramMode = HistogramMode((int(options.histogramMode) + 1) % 3);
             return true;
         }
         if (!overAdjustments() || options.mask)
@@ -247,12 +247,40 @@ namespace ifap
         const bool hot = resizing || ui.hot(divider);
         canvas.draw({image.x, top, image.w, px(1)}, hot ? theme::sky : c.hover);
         canvas.draw({image.x + (image.w - px(54)) / 2, top + px(3), px(54), px(3)}, hot ? theme::sky : c.muted);
-        histogramScale = {h.x + h.w - px(58), h.y - px(22), px(58), px(20)};
-        theme::button(ui, histogramScale, options.logHistogram ? "Log" : "Linear", theme::sky, options.logHistogram);
-        ui.caption({h.x, h.y - px(25), h.w - px(64), px(24)},
-            options.mask ? "ALPHA     0 – 1" : hdr ? "RGB     −12 … +8 EV" : "RGB     sRGB   0 – 255", c.muted, 11);
-        if (hdr && !options.mask && h.w > px(275))
-            ui.label(histogramScale.x - px(81), h.y - px(13), "0 EV   White", c.yellow, 11);
+        const bool automatic = options.histogramMode == HistogramMode::Auto;
+        const int buttonWidth = px(automatic ? 132 : 58);
+        histogramScale = {h.x + h.w - buttonWidth, h.y - px(22), buttonWidth, px(20)};
+        if (automatic)
+        {
+            auto text = theme::buttonFace(ui, histogramScale, theme::sky, false, true);
+            const int y = histogramScale.y + histogramScale.h / 2;
+            ui.label(histogramScale.x + px(22), y, "Auto", text, 12, true);
+            // In View the scene doubles as the Iris atlas. The histogram
+            // shader puts each light's color just above the plot.
+            const int size = px(10);
+            const int inset = std::max(1, px(1));
+            for (int i = 0; i < 2; ++i)
+            {
+                int x = histogramScale.x + px(46 + i * 42);
+                int top = y - size / 2;
+                canvas.draw({x, top, size, size}, c.ink);
+                canvas.atlas({x + inset, top + inset, size - 2 * inset, size - 2 * inset},
+                             {h.x + i, h.y - 1, 1, 1});
+                ui.label(x + size + px(4), y, i ? "Log" : "Lin", text, 11);
+            }
+        }
+        else
+            theme::button(ui, histogramScale, options.histogramMode == HistogramMode::Log ? "Log" : "Linear",
+                          theme::sky, true);
+        const int space = histogramScale.x - h.x - px(6);
+        const bool whiteLabel = hdr && !options.mask && space > px(222);
+        const int titleWidth = space - (whiteLabel ? px(88) : 0);
+        const char* title = options.mask ? "Alpha   0 – 1" : hdr ? "View RGB   −12 … +8 EV" : "View RGB   sRGB  0 – 255";
+        if (titleWidth < px(140) && !options.mask)
+            title = hdr ? "−12 … +8 EV" : "sRGB  0 – 255";
+        ui.caption({h.x, h.y - px(25), titleWidth, px(24)}, title, c.muted, 11);
+        if (whiteLabel)
+            ui.label(histogramScale.x - px(48), h.y - px(13), "0 EV   White", c.yellow, 11, true);
 
         const int left = image.x + px(12);
         const int end = (image.w < 540 * scale ? right : h.x) - px(14);
@@ -281,7 +309,8 @@ namespace ifap
             if (handle != zero)
                 canvas.draw({std::min(handle, zero), center - px(2), std::abs(handle - zero), px(4)}, accent);
             canvas.draw({handle - px(3), center - px(8), px(6), px(16)}, accent);
-            auto text = i == 1 ? fmt::format("{:.0f}%", value * 100) : fmt::format("{:+.1f} EV", value);
+            auto text = i == 1 ? fmt::format("{:.0f}%", value * 100)
+                               : fmt::format("{:+.{}f} EV", value, i == 0 ? 2 : 1);
             theme::button(ui, v, text, i == 0 ? theme::butter : c.lavender, false, !options.mask, 12);
         }
     }

@@ -200,23 +200,24 @@ They leave files, thumbnails, List previews and the alpha mask unchanged.
   threshold and blue marks negative channels. The threshold is relative to
   reference white. The default +3 EV represents 8× white. This is a manual
   inspection target independent of the physical display peak.
-- **Histogram** overlays the exposed red, green and blue channels before sharpening
-  and display mapping. Overlapping channels add together, so equal RGB looks white.
-  SDR uses 256 sRGB levels (0–255). Values above white collect at 255.
-  HDR uses 1024 bins from −12 to +8 EV, with reference white in the accent color
-  and the enabled clipping threshold in red. Click **Linear** above the graph
-  to switch to **Log** and back. All channels share a height scale.
-  At 0 EV, SDR bars show discrete counts. At other exposures, the graph
-  estimates the distribution of 8-bit sRGB textures with a spline. It maps
-  bin boundaries back through the exposure curve and keeps fractional counts.
-  At high positive EV, very few original levels may remain below white.
-  Linear scales to the tallest interior bar at positive SDR exposure and marks
-  capped black and white bars in yellow. If only the endpoints remain, it
-  uses the full peak.
-  Log always uses the full peak. When several bins share a screen column,
-  it shows the highest count per channel.
-  The GPU samples the whole decoded texture up to a 1024 × 1024 grid, so tiny
-  highlights can be missed. Alpha mode shows a linear 0–1 coverage axis.
+- **Histogram** samples the visible image on a grid of up to 1024 × 1024 screen
+  pixels. It follows pan, zoom, filtering, sharpening, exposure and display
+  highlight compression. It excludes the checkerboard, clipping stripes and UI.
+  The graph uses RGB before conversion to the monitor gamut. Small details can
+  be missed when sampling a large view.
+  The horizontal axis stays fixed as exposure changes. SDR images use 256
+  sRGB levels, splitting fractional values between neighboring bins. Values
+  above reference white collect at 255 even on an HDR display.
+  HDR images use 1024 bins from −12 to +8 EV. Yellow marks reference white and red marks
+  the clipping threshold after highlight compression. Alpha uses linear 0–1.
+  Click the scale button to cycle **Auto**, **Linear** and **Log**. A green light
+  marks the active scale in Auto. Auto keeps linear heights for SDR and alpha
+  and logarithmic heights for HDR as exposure changes. In Auto SDR, the graph
+  scales to the tallest interior bin, bounded between one and five times the
+  mean bin count. Taller spikes reach the ceiling without hiding midtones.
+  Manual scales include the full peak. Positive SDR exposure smooths the
+  plotted curve as code spacing expands, keeping black and white separate
+  and the measured counts intact. All channels share a scale.
 
 ### Archives and containers
 

@@ -21,6 +21,7 @@ namespace ifap
         LANCZOS
     };
 
+    enum class HistogramMode { Auto, Linear, Log };
     enum class AlphaMode { Auto, Straight, Premultiplied };
 
     struct Adjustments
@@ -47,7 +48,7 @@ namespace ifap
             mirrorX = mirrorY = false;
         }
         Adjustments adjustments;
-        bool logHistogram = false;
+        HistogramMode histogramMode = HistogramMode::Auto;
     };
 
     enum class PixelFormat
@@ -119,7 +120,7 @@ namespace ifap
         bool hasAlpha = false;
         float opacity = 1.0f;
         Adjustments adjustments;
-        bool logHistogram = false;
+        HistogramMode histogramMode = HistogramMode::Auto;
         VkRect2D tile {}; // temporary preview in an atlas page
         VkViewport histogram {};
         VkViewport viewport {};
