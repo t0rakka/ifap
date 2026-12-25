@@ -35,10 +35,12 @@ namespace ifap
     {
         TextureFilter filter = TextureFilter::BILINEAR;
         AlphaMode alpha = AlphaMode::Auto;
-        bool checker = true;
+        bool blend = true;
         bool mask = false;
         bool actualSize = false;
+        int quarterTurns = 0; // Clockwise, relative to EXIF.
         Adjustments adjustments;
+        bool logHistogram = false;
     };
 
     enum class PixelFormat
@@ -57,6 +59,19 @@ namespace ifap
         bool transpose = false;
         bool flipX = false;
         bool flipY = false;
+
+        constexpr Orientation rotated(int turns) const
+        {
+            Orientation result = *this;
+            // A clockwise turn maps (u, v) to (v, 1-u) before the EXIF mapping.
+            for (int i = 0; i < turns; ++i)
+            {
+                bool& flip = result.transpose ? result.flipX : result.flipY;
+                flip = !flip;
+                result.transpose = !result.transpose;
+            }
+            return result;
+        }
     };
 
     struct GpuTexture
@@ -94,6 +109,7 @@ namespace ifap
         bool hasAlpha = false;
         float opacity = 1.0f;
         Adjustments adjustments;
+        bool logHistogram = false;
         VkRect2D tile {}; // temporary preview in an atlas page
         VkViewport histogram {};
         VkViewport viewport {};

@@ -2,7 +2,7 @@
 
 layout(local_size_x = 16, local_size_y = 8) in;
 layout(binding = 0) uniform sampler2D source;
-layout(std430, binding = 1) buffer Histogram { uint bins[3 * 1024]; uint peak; };
+layout(std430, binding = 1) buffer Histogram { uint bins[3 * 1024]; uint peak; uint interiorPeak; };
 layout(push_constant) uniform Push
 {
     layout(offset = 28) int flags;
@@ -11,11 +11,73 @@ layout(push_constant) uniform Push
 
 shared uint localBins[3 * 1024];
 
+// Source-space positions of the 255 boundaries between exposed SDR codes.
+// Mapping boundaries back through the transfer curve accounts for the large
+// change in slope near black at high gain.
+float sourceEdge(uint i)
+{
+    float s = (float(i) + 0.5) / 255.0;
+    float linear = (s <= 0.04045 ? s / 12.92 : pow((s + 0.055) / 1.055, 2.4)) / pc.gain;
+    return 255.0 * (linear <= 0.0031308 ? 12.92 * linear : 1.055 * pow(linear, 1.0 / 2.4) - 0.055);
+}
+
+// Integral of a unit-area quadratic B-spline. Differences of this cubic
+// give the fraction of a source sample covered by each destination bin.
+float cumulative(float x)
+{
+    float t = max(1.5 - abs(x), 0.0);
+    float tail = t * t * t / 6.0;
+    if (abs(x) < 0.5)
+        return 0.5 + x * (0.75 - x * x / 3.0);
+    return x < 0.0 ? tail : 1.0 - tail;
+}
+
+// One workgroup per channel. Read the complete source histogram before
+// replacing it in place. Fractional counts stay in float, even when a
+// single dark source level spans more than a hundred output columns.
+void remapChannel(uint id)
+{
+    uint offset = 256u * gl_WorkGroupID.x;
+    localBins[id] = bins[offset + id];
+    localBins[id + 128u] = bins[offset + id + 128u];
+    memoryBarrierBuffer();
+    barrier();
+
+    for (uint i = id; i < 256u; i += 128u)
+    {
+        float lo = i == 0u ? -2.0 : sourceEdge(i - 1u);
+        float hi = i == 255u ? 257.0 : sourceEdge(i);
+        // True black remains black. White stays white under positive EV.
+        float n = i == 0u ? float(localBins[0]) : 0.0;
+        if (pc.gain > 1.0 && i == 255u)
+            n += float(localBins[255]);
+        int first = max(1, int(ceil(lo - 1.5)));
+        int last = min(pc.gain > 1.0 ? 254 : 255, int(floor(hi + 1.5)));
+        for (int j = first; j <= last; ++j)
+        {
+            float weight = cumulative(hi - float(j)) - cumulative(lo - float(j));
+            n += float(localBins[j]) * max(weight, 0.0);
+        }
+        // Positive IEEE floats sort in the same order as their uint bits.
+        uint value = floatBitsToUint(n);
+        bins[offset + i] = value;
+        atomicMax(peak, value);
+        if (pc.gain > 1.0 && i > 0u && i < 255u)
+            atomicMax(interiorPeak, value);
+    }
+}
+
 void main()
 {
     uint id = gl_LocalInvocationIndex;
+    if ((pc.flags & 2048) != 0)
+    {
+        remapChannel(id);
+        return;
+    }
     bool mask = (pc.flags & 1) != 0;
     bool hdr = !mask && (pc.flags & 32) != 0;
+    bool remap = (pc.flags & 1024) != 0;
     uint stride = hdr ? 1024u : 256u;
     uint count = mask ? stride : 3u * stride;
     for (uint i = id; i < count; i += 128)
@@ -42,9 +104,7 @@ void main()
         }
         else
         {
-            // Bin the source itself. Exposure is a display remap, so a gain
-            // change must not requantize every sample into a new set of bins.
-            vec3 rgb = c.rgb;
+            vec3 rgb = remap ? c.rgb : c.rgb * pc.gain;
             uvec3 bin;
             if (hdr)
             {
@@ -71,7 +131,10 @@ void main()
         if (n != 0)
         {
             uint total = atomicAdd(bins[i], n) + n;
-            atomicMax(peak, total);
+            if (!remap)
+                atomicMax(peak, total);
+            if (!remap && !mask && !hdr && pc.gain > 1.0 && i % 256u != 0u && i % 256u != 255u)
+                atomicMax(interiorPeak, total);
         }
     }
 }

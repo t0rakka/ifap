@@ -119,6 +119,7 @@ namespace ifap
         void nextImage(int direction, bool latch = false);
         void resetTransformation();
 
+        ImageDrawRequest sourceImage() const;
         ImageDrawRequest displayImage() const;
         float32x2 computeAspect(int width = 0, int height = 0) const;
         float32x2 computeTranslate() const;

@@ -16,6 +16,8 @@ Large images are decoded progressively; navigation stays responsive while upload
 - Folder indexing with prefetch in the navigation direction
 - Broad image format support inherited from MANGO's decoders (see below)
 
+See the [IrfanView feature comparison and open work](IRFANVIEW.md).
+
 ## Usage
 
 ```bash
@@ -54,6 +56,9 @@ image-only display and the previous workspace, independently of fullscreen.
 
 All three modes honor EXIF orientation, including mirrored photos. Pixel
 dimensions follow the displayed orientation. Original files stay unchanged.
+In View, use **↺ Q** or **↻ W** to turn the displayed image by 90° after
+EXIF orientation. The keys also work in image-only mode. Fit and 1:1 keep
+the turn. Changing images resets it. Grid and List keep the EXIF orientation.
 
 View, List and Grid share decoded textures. Their soft budget is 37.5% of
 the largest Vulkan device-local heap, between 512 MiB and 12 GiB. If the
@@ -90,6 +95,7 @@ On compact Mac keyboards use Ctrl+Fn+Delete for forward Delete.
 | Key | Action |
 |-----|--------|
 | `V` / `G` / `L` | View / Grid / List |
+| View or image only: `Q` / `W` | Rotate 90° counterclockwise / clockwise |
 | Tab | Cycle modes |
 | `D` | Toggle the usage graph in View, including image-only mode |
 | Space | List toggles and advances. Grid toggles the selected tile. |
@@ -105,8 +111,8 @@ On compact Mac keyboards use Ctrl+Fn+Delete for forward Delete.
 | Grid or List: Home, End, Page Up/Down | First file, last file, previous page, next page |
 | Wheel in Grid or List | Smooth scrolling in Grid, row scrolling in List |
 | Drag the scrollbar | Scroll Grid, List, or the View sidebar |
-| `←` / `Q` | Previous image in View |
-| `→` / `W` | Next image |
+| `←` | Previous image in View |
+| `→` | Next image |
 | Left drag in View | Pan |
 | Right drag / wheel | Zoom around the press point / zoom around the pointer |
 | `0` / `Z` | Fit / 1:1 (one decoded texture pixel per physical display pixel) |
@@ -114,8 +120,8 @@ On compact Mac keyboards use Ctrl+Fn+Delete for forward Delete.
 | `1` / `2` / `3` | Nearest / bilinear / bicubic filter |
 | `4` / `5` | Catmull-Rom / Lanczos 3 |
 | `A` | Show alpha as grayscale or return to color |
-| `B` | Toggle checkerboard compositing (on by default) or inspect RGB directly |
-| `P` | Cycle Auto, Straight and Premultiplied while compositing |
+| `B` | Toggle checkerboard blending. The indicator lights green when enabled. Off shows raw RGB and preserves the alpha mode. |
+| Click the mode beside Blend | While blending, cycle Auto, Straight and Premultiplied. Auto follows each file’s alpha information. |
 | `F` / `F11` / double-click the image in View | Toggle fullscreen |
 | `Esc` | Quit from any mode |
 
@@ -142,7 +148,10 @@ in View. The histogram and clipping overlay measure values before this step.
 ### Exposure and image inspection
 
 View keeps the file details in the left sidebar. Scroll over it to reveal
-additional rows in short windows. Drag the controls below the image or use
+additional rows in short windows. Drag the divider above the histogram up or
+down to resize the bottom panel. Double-click it to restore the default height.
+Exposure, Sharpen and Clipping sit to the left of the histogram or above it
+in narrow windows. Drag the sliders or use
 the wheel over a slider for fine steps. Click a value to reset it.
 These adjustments persist across images in View, including image-only display.
 They leave files, thumbnails, List previews and the alpha mask unchanged.
@@ -158,8 +167,17 @@ They leave files, thumbnails, List previews and the alpha mask unchanged.
   and display mapping. Overlapping channels add together, so equal RGB looks white.
   SDR uses 256 sRGB levels (0–255). Values above white collect at 255.
   HDR uses 1024 bins from −12 to +8 EV, with reference white in the accent color
-  and the enabled clipping threshold in red. Each screen column samples the
-  source bins and the graph draws that curve on a shared logarithmic height scale.
+  and the enabled clipping threshold in red. Click **Linear** above the graph
+  to switch to **Log** and back. All channels share a height scale.
+  At 0 EV, SDR bars show discrete counts. At other exposures, the graph
+  estimates the distribution of 8-bit sRGB textures with a spline. It maps
+  bin boundaries back through the exposure curve and keeps fractional counts.
+  At high positive EV, very few original levels may remain below white.
+  Linear scales to the tallest interior bar at positive SDR exposure and marks
+  capped black and white bars in yellow. If only the endpoints remain, it
+  uses the full peak.
+  Log always uses the full peak. When several bins share a screen column,
+  it shows the highest count per channel.
   The GPU samples the whole decoded texture up to a 1024 × 1024 grid, so tiny
   highlights can be missed. Alpha mode shows a linear 0–1 coverage axis.
 

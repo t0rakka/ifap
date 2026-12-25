@@ -115,6 +115,7 @@ namespace ifap
             m_texture_cache.setPrefetchDirection(m_nav_direction);
         }
         m_current_index = modulo(index, count);
+        m_options.quarterTurns = 0;
         m_nav_pending = false;
         m_pending_nav_index = m_current_index;
         m_last_nav_commit_ms = mango::Time::ms();
@@ -123,8 +124,8 @@ namespace ifap
         // prepares every latch — that left zero Ready frames for findDisplayTask
         // until key-up. Soft commit lets trail images land and paint mid-journey.
         const bool nav_held = m_browser.mode == Mode::View && (
-            m_window.isKeyPressed(KEYCODE_LEFT) || m_window.isKeyPressed(KEYCODE_Q) ||
-            m_window.isKeyPressed(KEYCODE_RIGHT) || m_window.isKeyPressed(KEYCODE_W));
+            m_window.isKeyPressed(KEYCODE_LEFT) ||
+            m_window.isKeyPressed(KEYCODE_RIGHT));
         m_current_task = m_texture_cache.getTexture(m_current_index, true, /*abort_others=*/!nav_held);
 
         resetTransformation();
@@ -274,10 +275,10 @@ namespace ifap
 
         if (m_options.actualSize)
         {
-            auto task = m_texture_cache.findDisplayTask(m_current_index, m_nav_direction);
-            if (task && task->texture.sample_width && task->texture.sample_height)
-                return std::max(float(task->texture.sample_width) / std::max(view.w, 1),
-                                float(task->texture.sample_height) / window_size.y);
+            auto image = displayImage();
+            if (image.width && image.height)
+                return std::max(float(image.width) / std::max(view.w, 1),
+                                float(image.height) / window_size.y);
         }
         float exponent = -4.0f * m_mouse_scale.delta.y / window_size.y;
         return std::clamp(m_scale * std::exp2(exponent), std::min(m_scale, 0.3f), 65536.0f);
@@ -285,10 +286,22 @@ namespace ifap
 
     ImageDrawRequest AppView::displayImage() const
     {
+        auto request = sourceImage();
+        if (m_browser.mode == Mode::View)
+        {
+            request.orientation = request.orientation.rotated(m_options.quarterTurns);
+            if (m_options.quarterTurns & 1)
+                std::swap(request.width, request.height);
+        }
+        return request;
+    }
+
+    ImageDrawRequest AppView::sourceImage() const
+    {
         ImageDrawRequest request;
         auto display = m_texture_cache.findDisplayTask(m_current_index, m_nav_direction);
         request.showAlpha = m_options.mask;
-        request.checker = m_options.checker;
+        request.checker = m_options.blend;
         const ImageFileIndexer& files = m_texture_cache;
         size_t count = files.size();
         if (m_current_index < count)
@@ -439,8 +452,8 @@ namespace ifap
             return true;
         }
 
-        if (m_window.isKeyPressed(KEYCODE_LEFT) || m_window.isKeyPressed(KEYCODE_Q) ||
-            m_window.isKeyPressed(KEYCODE_RIGHT) || m_window.isKeyPressed(KEYCODE_W))
+        if (m_window.isKeyPressed(KEYCODE_LEFT) ||
+            m_window.isKeyPressed(KEYCODE_RIGHT))
         {
             return true;
         }
@@ -716,6 +729,7 @@ namespace ifap
             {
                 m_nav_pending = false;
                 m_current_index = m_browser.selected;
+                m_options.quarterTurns = 0;
                 m_current_task = m_texture_cache.peekTask(m_current_index);
                 m_awaiting_display = false;
                 // Grid only needs the atlas. List needs the selected preview,
@@ -747,8 +761,6 @@ namespace ifap
                     stepBrowser(code);
                     requestRedraw();
                     return;
-                case KEYCODE_Q: case KEYCODE_W:
-                    return;
                 default: break;
             }
         }
@@ -763,6 +775,20 @@ namespace ifap
                 break;
             case KEYCODE_G: mode(Mode::Grid); break;
             case KEYCODE_L: mode(Mode::List); break;
+            case KEYCODE_Q:
+            case KEYCODE_W:
+                if (!mask && m_browser.mode == Mode::View && m_current_task)
+                {
+                    const bool clockwise = code == KEYCODE_W;
+                    m_options.quarterTurns = (m_options.quarterTurns + (clockwise ? 1 : 3)) % 4;
+                    m_translate = clockwise ? float32x2(-m_translate.y, m_translate.x)
+                                            : float32x2(m_translate.y, -m_translate.x);
+                    m_overview = {};
+                    m_dragOverview = false;
+                    m_until = Time::ms() + 1500;
+                    requestRedraw();
+                }
+                break;
             case KEYCODE_TAB: mode(Mode((int(m_browser.mode) + 1) % 3)); break;
             case KEYCODE_ENTER: case KEYCODE_RETURN:
                 if (!m_enterDown)
@@ -796,14 +822,12 @@ namespace ifap
                 m_window.toggleFullscreen();
                 break;
 
-            case KEYCODE_Q:
             case KEYCODE_LEFT:
                 m_leftRepeatAt = mango::Time::ms() + repeat_hold_ms;
                 nextImage(-1);
                 requestRedraw();
                 break;
 
-            case KEYCODE_W:
             case KEYCODE_RIGHT:
                 m_rightRepeatAt = mango::Time::ms() + repeat_hold_ms;
                 nextImage(1);
@@ -851,15 +875,9 @@ namespace ifap
                 requestRedraw();
                 break;
 
-            case KEYCODE_P:
-                if (!m_options.mask && m_options.checker)
-                    m_options.alpha = AlphaMode((int(m_options.alpha) + 1) % 3);
-                requestRedraw();
-                break;
-
             case KEYCODE_B:
                 if (!m_options.mask)
-                    m_options.checker = !m_options.checker;
+                    m_options.blend = !m_options.blend;
                 requestRedraw();
                 break;
 
@@ -902,6 +920,7 @@ namespace ifap
 
         interruptIdle();
         m_current_task.reset();
+        m_options.quarterTurns = 0;
         const size_t index = m_texture_cache.setCurrentPath(name);
         m_browser.reset(index == -1u ? 0 : index);
         m_current_index = 0;
@@ -1064,7 +1083,8 @@ namespace ifap
                 request.adjustments = m_options.adjustments;
                 if (!request.tile.extent.width && view.y + view.h < m_renderer.swapchainHeight())
                 {
-                    auto h = m_browser.histogram(view);
+                    auto h = m_browser.histogram(view, m_renderer.swapchainHeight());
+                    request.logHistogram = m_options.logHistogram;
                     request.histogram = {float(h.x), float(h.y), float(h.w), float(h.h), 0, 1};
                 }
             }
@@ -1177,8 +1197,8 @@ namespace ifap
         }
 
         const bool viewing = m_browser.mode == Mode::View;
-        const bool nav_left = viewing && (m_window.isKeyPressed(KEYCODE_LEFT) || m_window.isKeyPressed(KEYCODE_Q));
-        const bool nav_right = viewing && (m_window.isKeyPressed(KEYCODE_RIGHT) || m_window.isKeyPressed(KEYCODE_W));
+        const bool nav_left = viewing && m_window.isKeyPressed(KEYCODE_LEFT);
+        const bool nav_right = viewing && m_window.isKeyPressed(KEYCODE_RIGHT);
 
         if (nav_left && repeatDue(m_leftRepeatAt, view_repeat_ms))
             nextImage(-1, true);

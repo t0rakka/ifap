@@ -53,6 +53,13 @@ namespace ifap
         iris::Rect preview {};
         iris::Rect sliders[3] {}, values[3] {}, clipButton {};
         int dragging = -1;
+        iris::Rect divider {}, histogramScale {};
+        static constexpr float defaultPlotHeight = 160;
+        float plotHeight = defaultPlotHeight;
+        bool resizing = false;
+        int renderedPlotHeight = 0;
+        int resizeOrigin = 0;
+        int resizeLimit = 0;
         int sidebarOffset = 0;
         int sidebarLimit = 0;
         iris::Rect sidebar {};
@@ -60,7 +67,8 @@ namespace ifap
         void drawAdjustments(iris::Widgets& ui, iris::Rect image, int height, const ViewOptions& options, bool hdr);
         iris::Rect tabs[3] {};
         iris::Rect filters[5] {};
-        iris::Rect graphButton {}, alphaButton {}, checkerButton {}, associationButton {}, fitButton {}, actualButton {};
+        iris::Rect graphButton {}, alphaButton {}, alphaModeButton {}, blendButton {}, fitButton {}, actualButton {};
+        iris::Rect rotateCCW {}, rotateCW {};
         void drawFiles(iris::Widgets& ui, VkExtent2D extent, const ImageFileIndexer& files, PreviewState previewState);
         void selectUnderPointer();
         size_t lastRow() const;
@@ -80,7 +88,7 @@ namespace ifap
         void switchTo(Mode next);
         Mode backTarget() const { return clean ? returnMode : previous; }
         void point(int px, int py);
-        iris::Rect histogram(iris::Rect image) const;
+        iris::Rect histogram(iris::Rect image, int height) const;
         bool adjust(ViewOptions& options, MouseButton button, int count);
         bool drag(ViewOptions& options);
         bool overAdjustments() const;
