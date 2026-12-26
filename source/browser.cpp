@@ -120,7 +120,7 @@ namespace ifap
             float low, high, step;
         };
         constexpr Slider controls[] = {
-            {&Adjustments::exposure, -10, 10, 0.05f},
+            {&Adjustments::exposure, -16, 16, 0.05f},
             {&Adjustments::sharpen, 0, 2, 0.05f},
             {&Adjustments::headroom, 0, 7, 0.1f},
         };
@@ -133,7 +133,7 @@ namespace ifap
         for (int i = 0; i < 3; ++i)
             if (sliders[i].contains(x,y) || values[i].contains(x,y))
                 return true;
-        return clipButton.contains(x,y) || divider.contains(x,y) ||
+        return exposureButton.contains(x,y) || clipButton.contains(x,y) || divider.contains(x,y) ||
                histogramScale.contains(x,y) || alphaModeButton.contains(x,y);
     }
 
@@ -150,6 +150,8 @@ namespace ifap
         const auto& s = controls[dragging];
         auto r = sliders[dragging];
         float t = std::clamp(float(x - r.x) / std::max(1, r.w), 0.0f, 1.0f);
+        if (dragging == 0)
+            options.autoExposure = options.meterPending = false;
         options.adjustments.*s.field = std::round((s.low + t * (s.high - s.low)) / s.step) * s.step;
         return true;
     }
@@ -190,6 +192,12 @@ namespace ifap
                 options.alpha = AlphaMode((int(options.alpha) + 1) % 3);
             return count != 0;
         }
+        if (exposureButton.contains(x,y))
+        {
+            if (button == MOUSEBUTTON_LEFT && count == 1)
+                options.setExposureMode(!options.autoExposure);
+            return count != 0;
+        }
         auto& a = options.adjustments;
         if (button == MOUSEBUTTON_LEFT && count == 1 && clipButton.contains(x,y))
             a.clipping = !a.clipping;
@@ -198,6 +206,8 @@ namespace ifap
             if (!sliders[i].contains(x,y) && !values[i].contains(x,y))
                 continue;
             const auto& s = controls[i];
+            if (i == 0 && (button == MOUSEBUTTON_WHEEL || (button == MOUSEBUTTON_LEFT && count)))
+                options.autoExposure = options.meterPending = false;
             float& value = a.*s.field;
             if (button == MOUSEBUTTON_WHEEL)
                 value = std::clamp(value + count / 120.0f * s.step, s.low, s.high);
@@ -226,7 +236,7 @@ namespace ifap
         {
             for (auto& r : sliders) r = {};
             for (auto& r : values) r = {};
-            clipButton = {};
+            exposureButton = clipButton = {};
             divider = {};
             histogramScale = {};
             resizing = false;
@@ -288,13 +298,18 @@ namespace ifap
         {
             const int y = top + px(11 + 34 * i);
             Rect label {left, y, px(78), px(26)};
-            if (i == 2)
+            if (i == 0)
+            {
+                exposureButton = label;
+                theme::toggle(ui, label, "Auto EV", theme::butter, options.autoExposure, !options.mask);
+            }
+            else if (i == 2)
             {
                 clipButton = label;
                 theme::toggle(ui, label, "Clipping", theme::coral, a.clipping, !options.mask);
             }
             else
-                ui.caption(label, i == 0 ? "Exposure" : "Sharpen", options.mask ? c.muted : c.white, 12);
+                ui.caption(label, "Sharpen", options.mask ? c.muted : c.white, 12);
             const auto& s = controls[i];
             float value = a.*s.field;
             Rect v {end - px(73), y, px(73), label.h};

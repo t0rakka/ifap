@@ -42,6 +42,18 @@ namespace ifap
         int quarterTurns = 0; // Clockwise, relative to EXIF.
         bool mirrorX = false;
         bool mirrorY = false;
+        uint64_t exposureId = 1;
+        bool autoExposure = false;
+        bool meterPending = true;
+
+        void setExposureMode(bool automatic, bool detect = false)
+        {
+            ++exposureId;
+            autoExposure = automatic;
+            meterPending = automatic || detect;
+            adjustments.exposure = 0;
+        }
+
         void resetOrientation()
         {
             quarterTurns = 0;
@@ -121,6 +133,8 @@ namespace ifap
         float opacity = 1.0f;
         Adjustments adjustments;
         HistogramMode histogramMode = HistogramMode::Auto;
+        uint64_t meterId = 0;
+        bool forceMeter = false;
         VkRect2D tile {}; // temporary preview in an atlas page
         VkViewport histogram {};
         VkViewport viewport {};

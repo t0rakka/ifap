@@ -1,9 +1,9 @@
 #version 450
 
-#include "image.glsl"
 
 layout(local_size_x = 16, local_size_y = 8) in;
-layout(std430, binding = 1) buffer Histogram { uint bins[3 * 1024]; uint peak; uint samples; uint interiorPeak; };
+layout(std430, binding = 1) buffer Histogram { uint bins[3 * 1024]; uint peak; uint samples; uint interiorPeak; float meteredEV; };
+#include "image.glsl"
 shared uint localBins[3 * 1024];
 
 // Provided by Mango's output transform, with linear BT.709 output so
@@ -58,8 +58,52 @@ void filterChannel(uint id)
     }
 }
 
+// One workgroup meters the entire source, independent of the visible plot.
+void meterExposure(uint id)
+{
+    for (uint i = id; i < 1024u; i += 128u)
+        localBins[i] = 0u;
+    barrier();
+    ivec2 size = textureSize(uTexture, 0);
+    for (uint i = id; i < 16384u; i += 128u)
+    {
+        vec2 uv = (vec2(i % 128u, i / 128u) + 0.5) / 128.0;
+        vec4 c = texelFetch(uTexture, ivec2(uv * vec2(size)), 0);
+        if ((pc.flags & 8) != 0 && c.a <= 0.0) continue;
+        if ((pc.flags & 4) != 0) c.rgb /= max(c.a, 1e-6);
+        float y = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+        if (isnan(y) || isinf(y)) continue;
+        float bin = (log2(max(y, 1e-6)) + 16.0) * 32.0;
+        atomicAdd(localBins[uint(clamp(ceil(bin), 0.0, 1023.0))], 1u);
+    }
+    barrier();
+    if (id == 0u)
+    {
+        uint total = 0u;
+        for (int i = 0; i < 1024; ++i) total += localBins[i];
+        uint prefix = 0u;
+        meteredEV = 0.0;
+        for (int i = 0; i < 1024; ++i)
+        {
+            prefix += localBins[i];
+            if (2u * prefix >= total)
+            {
+                // Bin 544 ends at +1 EV, twice reference white.
+                if (i > 544 || (i > 0 && (pc.flags & 16384) != 0))
+                    meteredEV = clamp(log2(0.18) - ((float(i) - 0.5) / 32.0 - 16.0), -16.0, 16.0);
+                break;
+            }
+        }
+    }
+}
+
 void main()
 {
+    if ((pc.flags & 32768) != 0)
+    {
+        meterExposure(gl_LocalInvocationIndex);
+        return;
+    }
     uint id = gl_LocalInvocationIndex;
     if ((pc.flags & 4096) != 0)
     {

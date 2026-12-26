@@ -3,6 +3,7 @@
 layout(location = 0) in vec2 texcoord;
 layout(location = 0) out vec4 outColor;
 
+layout(std430, binding = 1) readonly buffer Meter { layout(offset = (3 * 1024 + 3) * 4) float meteredEV; };
 #include "image.glsl"
 
 void main()

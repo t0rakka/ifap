@@ -249,7 +249,11 @@ namespace ifap
         VkShaderModule m_histogramFragment = VK_NULL_HANDLE;
         VkPipeline m_histogramBuild = VK_NULL_HANDLE;
         VkPipeline m_histogramDraw = VK_NULL_HANDLE;
+        static constexpr VkDeviceSize plotBytes = (3 * 1024 + 3) * sizeof(u32);
         BufferAllocation m_bins;
+        BufferAllocation m_meterReadback;
+        uint64_t m_meterId = 0;
+        u64 m_meterFrame = 0;
         struct HistogramKey
         {
             TextureHandle texture;
@@ -523,6 +527,7 @@ namespace ifap
                 vkDestroyPipelineLayout(m_device, m_solidPipelineLayout, nullptr);
             }
 
+            m_allocator->destroyBuffer(m_meterReadback);
             m_allocator->destroyBuffer(m_bins);
             vkDestroyShaderModule(m_device, m_histogramCompute, nullptr);
             vkDestroyShaderModule(m_device, m_histogramFragment, nullptr);
@@ -1532,8 +1537,13 @@ namespace ifap
 
     void VKRenderer::Impl::createDescriptorResources()
     {
-        m_bins = m_allocator->createBuffer((3 * 1024 + 3) * sizeof(u32),
-            VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemoryUsage::GpuOnly);
+        m_bins = m_allocator->createBuffer(plotBytes + sizeof(float),
+            VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemoryUsage::GpuOnly);
+        m_meterReadback = m_allocator->createBuffer(sizeof(float), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                                   MemoryUsage::Readback, true);
+        if (!m_meterReadback || !m_meterReadback.mapped)
+            MANGO_EXCEPTION("Cannot allocate exposure readback");
         constexpr VkShaderStageFlags stages = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
         VkDescriptorSetLayoutBinding bindings[] = {
             {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, stages, nullptr},
@@ -1850,7 +1860,7 @@ namespace ifap
         sync(VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
              VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
              VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-        vkCmdFillBuffer(cmd, m_bins.buffer, 0, VK_WHOLE_SIZE, 0);
+        vkCmdFillBuffer(cmd, m_bins.buffer, 0, plotBytes, 0);
         sync(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
              VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_histogramBuild);
@@ -1969,6 +1979,46 @@ namespace ifap
             if (m_content_needs_tonemap)
                 push.headroom = isHDR(swapchain().getSurfaceFormat())
                     ? swapchain().getDisplayInfo().currentHeadroom : 1.0f;
+
+            if (request.meterId)
+            {
+                // Use the GPU result immediately to avoid a white first frame.
+                // Only the UI needs a CPU copy, after the frame retires.
+                push.flags |= 8192;
+                if (request.meterId != m_meterId)
+                {
+                    beginCommandBufferRecording();
+                    auto sync = [&](VkPipelineStageFlags src, VkAccessFlags from,
+                                    VkPipelineStageFlags dst, VkAccessFlags to)
+                    {
+                        VkMemoryBarrier b { VK_STRUCTURE_TYPE_MEMORY_BARRIER };
+                        b.srcAccessMask = from;
+                        b.dstAccessMask = to;
+                        vkCmdPipelineBarrier(commandBuffer, src, dst, 0, 1, &b, 0, nullptr, 0, nullptr);
+                    };
+                    constexpr auto shaders = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+                    sync(shaders | VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
+                    auto meter = push;
+                    meter.flags |= 32768;
+                    if (request.forceMeter) meter.flags |= 16384;
+                    vkCmdPushConstants(commandBuffer, m_processingPipelineLayout, stages, 0, sizeof(meter), &meter);
+                    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, m_histogramBuild);
+                    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, m_processingPipelineLayout,
+                                            0, 1, &descriptor, 0, nullptr);
+                    vkCmdDispatch(commandBuffer, 1, 1, 1);
+                    sync(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                         shaders | VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT);
+                    VkBufferCopy copy {plotBytes, 0, sizeof(float)};
+                    vkCmdCopyBuffer(commandBuffer, m_bins.buffer, m_meterReadback.buffer, 1, &copy);
+                    sync(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                         VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+                    m_meterId = request.meterId;
+                    m_meterFrame = m_frame_value;
+                    m_histogramKey = {};
+                }
+            }
 
             // Include the complete image transform, filter and display headroom.
             HistogramKey key {request.texture, texture->last_upload_value, push};
@@ -2255,6 +2305,16 @@ namespace ifap
     void VKRenderer::initialize() { m_impl->initialize(); }
     void VKRenderer::resize(int width, int height) { m_impl->resize(width, height); }
     bool VKRenderer::beginFrame(float clear_r, float clear_g, float clear_b, float clear_a) { return m_impl->beginFrame(clear_r, clear_g, clear_b, clear_a); }
+    bool VKRenderer::readExposure(uint64_t id, float& ev)
+    {
+        if (id != m_impl->m_meterId || m_impl->timelineCompleted() < m_impl->m_meterFrame)
+            return false;
+        auto& buffer = m_impl->m_meterReadback;
+        m_impl->m_allocator->invalidate(buffer.allocation, 0, VK_WHOLE_SIZE);
+        std::memcpy(&ev, buffer.mapped, sizeof(ev));
+        return true;
+    }
+
     void VKRenderer::drawImage(const ImageDrawRequest& request) { m_impl->drawImage(request); }
     void VKRenderer::drawSolidRect(int x, int y, int width, int height, float r, float g, float b, float a)
     {

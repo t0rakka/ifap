@@ -34,6 +34,7 @@ namespace ifap
         void resize(int width, int height);
 
         bool beginFrame(float clear_r, float clear_g, float clear_b, float clear_a);
+        bool readExposure(uint64_t id, float& ev);
         void drawImage(const ImageDrawRequest& request);
         bool drawThumbnail(TextureHandle atlas, TextureHandle source, iris::Rect region, bool premultiplied, Orientation orientation);
         void drawSolidRect(int x, int y, int width, int height, float r, float g, float b, float a);

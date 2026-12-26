@@ -157,7 +157,7 @@ vec4 sampleImage(vec2 texcoord, vec2 pixelSize)
                        + neighbor(texcoord + dy, rgb, associate, covered && premul);
             rgb -= delta * (0.25 * pc.sharpen);
         }
-        rgb *= pc.gain;
+        rgb *= (pc.flags & 8192) != 0 ? exp2(meteredEV) : pc.gain;
         c.rgb = rgb;
     }
     return vec4(c.rgb, alpha);

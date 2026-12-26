@@ -116,6 +116,8 @@ namespace ifap
             m_nav_direction = index < m_current_index ? -1 : 1;
             m_texture_cache.setPrefetchDirection(m_nav_direction);
         }
+        if (!m_current_task || m_current_index != modulo(index, count))
+            m_options.setExposureMode(false, true);
         m_current_index = modulo(index, count);
         m_options.resetOrientation();
         m_nav_pending = false;
@@ -765,6 +767,7 @@ namespace ifap
             if (m_browser.trashTagged(m_texture_cache))
             {
                 m_nav_pending = false;
+                m_options.setExposureMode(false, true);
                 m_current_index = m_browser.selected;
                 m_options.resetOrientation();
                 m_current_task = m_texture_cache.peekTask(m_current_index);
@@ -965,6 +968,7 @@ namespace ifap
             return false;
         }
         m_restoreFile.clear();
+        m_options.setExposureMode(false, true);
         m_current_task.reset();
         m_options.resetOrientation();
         resetTransformation();
@@ -1238,6 +1242,28 @@ namespace ifap
             if (m_browser.mode == Mode::View)
             {
                 request.adjustments = m_options.adjustments;
+                // Navigation can briefly show an atlas tile or a nearby file.
+                // Neither may decide the exposure of the selected image.
+                if (m_options.meterPending && !request.showAlpha && request.texture &&
+                    !request.tile.extent.width && m_current_task && m_current_task->index == m_current_index &&
+                    (request.texture == m_current_task->texture.handle || request.texture == m_animation.texture()))
+                {
+                    float ev = 0;
+                    if (!request.needs_tonemap && !m_options.autoExposure)
+                        m_options.meterPending = false;
+                    else if (m_renderer.readExposure(m_options.exposureId, ev))
+                    {
+                        m_options.meterPending = false;
+                        m_options.autoExposure |= ev != 0;
+                        request.adjustments.exposure = m_options.adjustments.exposure = ev;
+                    }
+                    else
+                    {
+                        request.meterId = m_options.exposureId;
+                        request.forceMeter = m_options.autoExposure;
+                        requestRedraw();
+                    }
+                }
                 if (!request.tile.extent.width && view.y + view.h < m_renderer.swapchainHeight())
                 {
                     auto h = m_browser.histogram(view, m_renderer.swapchainHeight());

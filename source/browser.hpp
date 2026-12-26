@@ -55,7 +55,7 @@ namespace ifap
         iris::Rect area {};
         iris::Rect preview {};
         FolderStats folderStats;
-        iris::Rect sliders[3] {}, values[3] {}, clipButton {};
+        iris::Rect sliders[3] {}, values[3] {}, clipButton {}, exposureButton {};
         int dragging = -1;
         iris::Rect divider {}, histogramScale {};
         static constexpr float defaultPlotHeight = 160;

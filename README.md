@@ -190,10 +190,14 @@ down to resize the bottom panel. Double-click it to restore the default height.
 Exposure, Sharpen and Clipping sit to the left of the histogram or above it
 in narrow windows. Drag the sliders or use
 the wheel over a slider for fine steps. Click a value to reset it.
-These adjustments persist across images in View, including image-only display.
+Sharpen and Clipping persist across images. Exposure resets on image changes.
 They leave files, thumbnails, List previews and the alpha mask unchanged.
 
-- **Exposure** applies −10 to +10 EV in linear light before display mapping.
+- **Auto EV** meters the whole image once, targeting 18% gray at the median.
+  The green indicator lights automatically for HDR images with a median above
+  twice reference white. Click to toggle on any image. Switching off resets
+  to 0 EV. Moving the slider takes manual control. The setting also applies in image-only view.
+  **Exposure** applies −16 to +16 EV in linear light before display mapping.
   Each stop doubles or halves the signal.
 - **Sharpen** adds local contrast after resampling. Start at 0% for the original filter.
 - **Clipping** toggles diagonal stripes. Red marks any channel above the chosen
