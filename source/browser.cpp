@@ -779,7 +779,7 @@ namespace ifap
         ui.canvas.icon({r.x + inset, r.y + inset, width, height}, icon);
         const int offset = width + ui.px(textOffset);
         Rect text {r.x + offset, r.y, r.w - offset - ui.px(3), r.h};
-        const auto color = icon == theme::hdrIcon ? theme::butter : theme::seafoam;
+        const auto color = icon == theme::hdrIcon ? theme::butter : icon == theme::iccIcon ? ui.colors.lavender : theme::seafoam;
         // Keep the sampling path readable on narrower grid tiles.
         const auto path = label.find(" (");
         if (overlay && path != std::string::npos && r.w < badgeLabelWidth(ui, r.h, label))
@@ -794,23 +794,28 @@ namespace ifap
             ui.caption(text, label, color, 12);
     }
 
-    static void badgeIcons(iris::Widgets& ui, Rect r, const ImageBadges& badges)
+    static void badgeIcons(iris::Widgets& ui, Rect r, const ImageBadges& badges, bool list = false)
     {
         const int gap = ui.px(4);
-        const int count = badges.rows();
+        // List keeps two fixed slots. The preview can show all three.
+        const int count = list ? std::min(2, badges.rows()) : badges.rows();
         if (!count || r.w <= gap * count)
             return;
         const int width = std::min(badgeWidth(r.h), r.w / count - gap);
         const int height = (width * 40 + 44) / 88;
         const int y = r.y + (r.h - height) / 2;
         int x = r.x;
-        if (!badges.blocks.empty())
+        auto draw = [&](size_t icon)
         {
-            ui.canvas.icon({x, y, width, height}, theme::blocksIcon);
+            ui.canvas.icon({x, y, width, height}, icon);
             x += width + gap;
-        }
+        };
+        if (!badges.blocks.empty())
+            draw(theme::blocksIcon);
+        if (badges.icc && count == badges.rows())
+            draw(theme::iccIcon);
         if (!badges.hdr.empty())
-            ui.canvas.icon({x, y, width, height}, theme::hdrIcon);
+            draw(theme::hdrIcon);
     }
 
     static int listIndexWidth(iris::Widgets& ui, size_t count)
@@ -832,7 +837,7 @@ namespace ifap
         const bool showBadges = available >= slots + ui.px(60);
         const int column = showBadges ? slots : std::max(0, ui.px(38) - indexWidth);
         if (showBadges && badges)
-            badgeIcons(ui, {left, r.y + (r.h - height) / 2, column, height}, *badges);
+            badgeIcons(ui, {left, r.y + (r.h - height) / 2, column, height}, *badges, true);
         ui.caption({left + column, r.y, available - column, r.h}, name, ink);
     }
 
@@ -868,6 +873,11 @@ namespace ifap
             y += row + gap;
         };
         draw(theme::blocksIcon, badges->blocks);
+        if (badges->icc)
+        {
+            ui.canvas.icon({photo.x + pad, y + ui.px(1), badgeWidth(height), height}, theme::iccIcon);
+            y += row + gap;
+        }
         draw(theme::hdrIcon, badges->hdr);
     }
 
@@ -911,6 +921,8 @@ namespace ifap
             y += px(23);
         };
         detailBadge(theme::blocksIcon, task->badges.blocks);
+        if (task->badges.icc)
+            detailBadge(theme::iccIcon, task->iccDescription.empty() ? "Embedded profile" : task->iccDescription);
         detailBadge(theme::hdrIcon, task->badges.hdr);
         const auto& info = task->details;
         field("Size", fileSize(task->file_bytes));
@@ -939,10 +951,8 @@ namespace ifap
         if (info.bit_depth > 0)
             field("Depth", fmt::format("{} bit{}", info.bit_depth, info.alpha ? " + alpha" : ""));
         field("EXIF", info.exif ? "Present" : "None");
-        if (task->iccDescription.empty())
+        if (!task->badges.icc)
             field("ICC profile", info.icc ? "Present" : "None");
-        else
-            field("ICC profile", task->iccDescription);
         if (!task->iccHandling.empty())
             field("ICC transform", task->iccHandling);
     }
@@ -1122,6 +1132,11 @@ namespace ifap
                 };
                 expand(theme::blocksIcon, badges->blocks);
                 expand(theme::hdrIcon, badges->hdr);
+                if (badges->icc && summaryEnd - badgeWidth(px(22)) - px(6) >= px(362))
+                {
+                    summaryEnd -= badgeWidth(px(22)) + px(6);
+                    canvas.icon({summaryEnd, px(15), badgeWidth(px(22)), px(22)}, theme::iccIcon);
+                }
             }
         }
         ui.caption({px(362), 0, summaryEnd - px(362), px(52)}, summary,

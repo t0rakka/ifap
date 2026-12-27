@@ -48,6 +48,8 @@ namespace ifap
         const auto& header = details.header;
         const u32 compression = report ? report->block_compression : header.compression;
         ImageBadges badges;
+        // A matching sRGB profile can be present without requiring conversion.
+        badges.icc = details.icc || (report && report->icc_present);
         badges.blocks = blockName(compression);
         if (badges.blocks.empty())
         {

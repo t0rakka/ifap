@@ -93,8 +93,9 @@ namespace ifap::theme
         "icons/rar.png", "icons/rar-small.png",
         "icons/iso.png", "icons/iso-small.png",
         "icons/hbs.png", "icons/hbs-small.png",
-        "icons/blocks.png", "icons/hdr.png",
+        "icons/blocks.png", "icons/hdr.png", "icons/icc.png",
     };
-    inline constexpr size_t blocksIcon = std::size(iconFiles) - 2;
-    inline constexpr size_t hdrIcon = std::size(iconFiles) - 1;
+    inline constexpr size_t blocksIcon = std::size(iconFiles) - 3;
+    inline constexpr size_t hdrIcon = blocksIcon + 1;
+    inline constexpr size_t iccIcon = blocksIcon + 2;
 }

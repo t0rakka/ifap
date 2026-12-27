@@ -30,6 +30,8 @@ image-only display and the previous workspace, independently of fullscreen.
 
 - **View** shows filters and file details. Mango supplies the format, pixel
   dimensions, encoding, color information and EXIF/ICC presence where available.
+  The ICC badge marks an embedded profile even when no conversion is needed.
+  View shows the profile name beside the badge and transform details under Color.
   **Usage graph** toggles a 30-second history of peak thread-pool worker
   usage (green), process CPU (blue) and GPU (orange). The same HUD shows
   one cell per pool worker, black when idle and brighter green as that

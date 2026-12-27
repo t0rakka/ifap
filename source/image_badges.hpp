@@ -10,8 +10,9 @@ namespace ifap
     {
         std::string blocks;
         std::string hdr;
+        bool icc = false;
 
-        int rows() const { return int(!blocks.empty()) + int(!hdr.empty()); }
+        int rows() const { return int(!blocks.empty()) + int(!hdr.empty()) + int(icc); }
     };
 
     ImageBadges imageBadges(const mango::image::ImageInspect& details,
