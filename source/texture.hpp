@@ -79,6 +79,7 @@ namespace ifap
         GpuTexture texture;
         ImageBadges badges;
         std::string iccDescription;
+        std::string iccHandling;
         bool gpu_texture_ready = false;
         bool thumbnailPending = false;
         int present_settle_frames = 0;

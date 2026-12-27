@@ -12,6 +12,8 @@ namespace ifap
         std::unique_ptr<File> file;
         std::unique_ptr<ImageDecoder> decoder;
         std::vector<u8> pixels;
+        std::vector<u8> display;
+        bool associated = false;
         int width = 0, height = 0, frames = 0, index = 0;
         u64 delay = 0;
 
@@ -26,6 +28,7 @@ namespace ifap
             auto header = decoder->header();
             if (!header || header.width != width || header.height != height || header.frames < 2)
                 throw std::runtime_error("Animation header changed");
+            associated = header.premultiplied || header.format.isPreMultiplied();
             frames = header.frames;
             pixels.resize(size_t(width) * height * 4);
         }
@@ -44,6 +47,18 @@ namespace ifap
             const auto status = decoder->decode(canvas);
             if (!status)
                 throw std::runtime_error(status.info);
+            // Subsequent frames can blend with the decoder canvas. Keep it
+            // in source space and color-correct only the upload copy.
+            const auto icc = decoder->icc();
+            if (icc.size)
+            {
+                display = pixels;
+                Surface frame(width, height, canvas.format, canvas.stride, display.data());
+                if (!transformToSRGB(frame, icc, associated))
+                    display.clear();
+            }
+            else
+                display.clear();
             delay = status.frame_delay_denominator > 0 && status.frame_delay_numerator > 0
                 ? u64(status.frame_delay_numerator) * 1000000 / status.frame_delay_denominator : 0;
             if (index + 1 == frames && status.next_frame_index != 0)
@@ -167,7 +182,7 @@ namespace ifap
             return 0;
         }
         constexpr auto format = PixelFormat::RGBA8_SRGB;
-        const TextureRegionUpload region {0, 0, s.width, s.height, s.pixels.data()};
+        const TextureRegionUpload region {0, 0, s.width, s.height, s.display.empty() ? s.pixels.data() : s.display.data()};
         if (!m_back)
         {
             m_back = m_renderer.createTexture(s.width, s.height, format, region.pixels);

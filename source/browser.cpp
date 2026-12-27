@@ -943,6 +943,8 @@ namespace ifap
             field("ICC profile", info.icc ? "Present" : "None");
         else
             field("ICC profile", task->iccDescription);
+        if (!task->iccHandling.empty())
+            field("ICC transform", task->iccHandling);
     }
 
     void Browser::draw(iris::Widgets& ui, VkExtent2D extent, const ImageFileIndexer& files,

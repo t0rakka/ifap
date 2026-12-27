@@ -486,6 +486,7 @@ namespace ifap
 
         task->badges = imageBadges(task->details, &result.report);
         task->iccDescription = result.report.icc_description;
+        task->iccHandling = result.report.icc_handling;
         task->gpu_texture_ready = true;
         task->present_settle_frames = 2;
         task->prepare_state = PrepareState::Ready;

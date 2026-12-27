@@ -42,7 +42,12 @@ namespace ifap
             const auto orientation = readOrientation(decoder);
             ImageDecodeOptions options;
             options.multithread = false;
-            if (data.size >= 2 && data.address[0] == 0xff && data.address[1] == 0xd8 && !header.format.isFloat())
+            auto ext = detectImageFormatExtension(data);
+            if (ext.empty())
+                ext = mango::toLower(filesystem::getExtension(name));
+            const bool jpeg = ext == ".jpg";
+            const bool gainMap = (jpeg || ext == ".avif") && header.format.isFloat();
+            if (jpeg && !header.format.isFloat())
             {
                 const auto info = decoder.inspect();
                 // Reduced IDCT is for 8-bit DCT JPEGs. Progressive decoding
@@ -92,9 +97,19 @@ namespace ifap
                     std::memcpy(samples.address(x, y), source.address(sx, sy), fmt.bits / 8);
                 }
             }
-            Bitmap linear(samples.width, samples.height, full);
-            linearize(linear, samples, header.color);
+            // Idle thumbnails have no source VkImage. Apply the profile only
+            // to the sampled pixels, before filtering in linear light.
             const bool associated = header.premultiplied || header.format.isPreMultiplied();
+            ColorInfo color = header.color;
+            const auto icc = decoder.icc();
+            if (icc.size && !gainMap && transformToSRGB(samples, icc, associated))
+            {
+                color = {};
+                color.primaries = ColorPrimaries::BT709;
+                color.transfer = TransferFunction::sRGB;
+            }
+            Bitmap linear(samples.width, samples.height, full);
+            linearize(linear, samples, color);
             Bitmap small(tw, th, full);
             for (int y = 0; y < th; ++y)
             {
@@ -119,9 +134,6 @@ namespace ifap
             const bool hdr = header.format.isFloat() || header.linear ||
                 transfer == TransferFunction::PQ || transfer == TransferFunction::HLG;
             auto details = decoder.inspect();
-            auto ext = detectImageFormatExtension(data);
-            if (ext.empty())
-                ext = mango::toLower(filesystem::getExtension(name));
             details.format = formatDisplayName(ext);
             return { std::move(result), header.width, header.height, hdr, imageBadges(details) };
         }
