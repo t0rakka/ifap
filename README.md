@@ -126,7 +126,7 @@ quitting. The lavender outline marks the active item. Only tagged files count
 toward Ctrl+Delete. This shortcut sends tagged local files to the system
 trash. It skips archive members and symbolic links. Unsuccessful items stay
 tagged. Linux uses `/usr/bin/gio trash` and leaves files alone if unavailable.
-On compact Mac keyboards use Ctrl+Fn+Delete for forward Delete.
+On Mac keyboards both Ctrl+Delete and Ctrl+Fn+Delete work. Delete alone still goes up one folder.
 
 | Key | Action |
 |-----|--------|

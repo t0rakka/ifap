@@ -731,6 +731,16 @@ namespace ifap
             commitNavigation(m_browser.selected);
     }
 
+    static bool isDeleteKey(Keycode code)
+    {
+#if defined(__APPLE__)
+        // The key labeled Delete sends Backspace. Fn changes it to forward Delete.
+        if (code == KEYCODE_BACKSPACE)
+            return true;
+#endif
+        return code == KEYCODE_DELETE;
+    }
+
     void AppView::onKeyRelease(Keycode code)
     {
         if (code == m_browserKey)
@@ -743,7 +753,7 @@ namespace ifap
         if (code == KEYCODE_BACKSPACE) m_backspaceDown = false;
         if (code == KEYCODE_D) m_debugDown = false;
         if (code == KEYCODE_RETURN || code == KEYCODE_ENTER) m_enterDown = false;
-        if (code == KEYCODE_DELETE) m_deleteDown = false;
+        if (isDeleteKey(code)) m_deleteDown = false;
     }
 
     void AppView::onKeyPress(Keycode code, u32 mask)
@@ -759,7 +769,7 @@ namespace ifap
             requestRedraw();
             return;
         }
-        if (m_browser.mode != Mode::View && code == KEYCODE_DELETE && (mask & KEYMASK_CONTROL))
+        if (m_browser.mode != Mode::View && isDeleteKey(code) && (mask & KEYMASK_CONTROL))
         {
             if (m_deleteDown)
                 return;
