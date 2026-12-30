@@ -1,5 +1,7 @@
 # iFap
 
+[Build from source](#building)
+
 HDR image viewer built on the [MANGO](https://github.com/t0rakka/mango) multimedia library and the [Iris](https://github.com/t0rakka/iris) Vulkan UI library. iFap decodes images on background worker threads, uploads them to the GPU, and displays them through a Vulkan HDR swapchain with scene-linear processing and colorspace-aware output (PQ HDR10, sRGB, and other surface formats supported by the display).
 
 > **Open the archive. Browse inside. Never extract.**
@@ -326,61 +328,90 @@ source instead. Restart iFap to recompile edited shaders.
 
 ## Building
 
-Use a C++20 compiler, CMake 3.21 or newer, and Ninja. Install
-[MANGO](https://github.com/t0rakka/mango) with Vulkan, image and window support
-first. [Iris](https://github.com/t0rakka/iris) 0.1 depends on MANGO, and iFap
-requires both installed packages.
+Use a C++20 compiler, CMake 3.21 or newer, Git and Ninja. The standalone
+presets download verified snapshots of Mango and Iris into the build directory
+and compile them with the app. No separate checkout or installation of either
+library is needed. The first configure requires internet access.
 
-### macOS and Linux
+### macOS
 
-Run these steps in order from a directory where you want the three checkouts.
-Both libraries install under `$HOME/.local`. CMake finds them by installation
-prefix, so the source directories can live anywhere.
+Install Xcode Command Line Tools and Homebrew. Install the [Vulkan SDK for macOS](https://vulkan.lunarg.com/sdk/home#mac)
+with the Vulkan loader and MoltenVK available to the system. Then run
 
-**1. Build and install MANGO**
-
-```bash
-git clone https://github.com/t0rakka/mango.git
-cmake -S mango -B mango/build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build mango/build
-cmake --install mango/build --prefix "$HOME/.local"
+```sh
+brew install cmake ninja pkg-config glslang fmt zlib libdeflate zstd little-cms2 \
+  jpeg-xl openjpeg webp libavif libheif libraw lz4 bzip2 freetype harfbuzz
 ```
 
-**2. Build and install Iris**
+### Linux (Debian or Ubuntu)
 
-```bash
-git clone https://github.com/t0rakka/iris.git
-cd iris
-cmake --preset default -DCMAKE_PREFIX_PATH="$HOME/.local"
-cmake --build --preset default
-cmake --install build --prefix "$HOME/.local"
-cd ..
+Install a Vulkan driver for your GPU. These packages enable the X11 backend
+and common codecs. Mango detects additional optional codecs and window
+backends at configure time.
+
+```sh
+sudo apt-get update
+sudo apt-get install git cmake ninja-build pkg-config g++ libfmt-dev zlib1g-dev \
+  libdeflate-dev libzstd-dev liblcms2-dev liblz4-dev libbz2-dev libvulkan-dev \
+  glslang-dev glslang-tools libfreetype-dev libharfbuzz-dev libx11-dev \
+  libxext-dev libxrandr-dev libjxl-dev libopenjp2-7-dev libwebp-dev \
+  libavif-dev libheif-dev libraw-dev libglib2.0-bin
 ```
 
-**3. Build iFap**
+### Compile and run on macOS or Linux
 
-```bash
+```sh
 git clone https://github.com/t0rakka/ifap.git
 cd ifap
-cmake --preset default -DCMAKE_PREFIX_PATH="$HOME/.local"
-cmake --build --preset default
-./build/ifap
+cmake --preset standalone
+cmake --build --preset standalone
+./build-standalone/ifap
 ```
 
-If the libraries use different prefixes, pass both when configuring iFap
-with `-DCMAKE_PREFIX_PATH="/path/to/iris/install;/path/to/mango/install"`.
+### Windows
 
-### Windows with vcpkg
-
-Install MANGO first. Open a Visual Studio Developer PowerShell, set
-`VCPKG_ROOT` and follow the [Iris Windows instructions](https://github.com/t0rakka/iris#windows-with-vcpkg).
-From the iFap checkout, use the same Iris installation prefix and vcpkg toolchain.
+Use a Visual Studio 2022 Developer PowerShell with Desktop development with
+C++, Git, CMake and Ninja on PATH. Install a Vulkan-capable graphics driver.
+If you already have a current bootstrapped vcpkg, set `VCPKG_ROOT` to its
+directory and skip the first three commands.
 
 ```powershell
-cmake --preset vcpkg -DCMAKE_PREFIX_PATH="$HOME/iris-local"
-cmake --build --preset vcpkg
-.\build\ifap.exe
+git clone https://github.com/microsoft/vcpkg.git
+$env:VCPKG_ROOT = (Resolve-Path .\vcpkg).Path
+& "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
+
+git clone https://github.com/t0rakka/ifap.git
+cd ifap
+cmake --preset standalone-vcpkg
+cmake --build --preset standalone-vcpkg
+.\build-standalone-vcpkg\ifap.exe
 ```
+
+CMake points vcpkg at the pinned Mango `vcpkg.json` before loading the
+toolchain. It installs the `base`, `image` and `vulkan` features under
+`build-standalone-vcpkg/vcpkg_installed`. The first build can take a while.
+If vcpkg reports a missing baseline or port version, update your full vcpkg
+checkout with `git pull --ff-only` in its directory and rerun its bootstrap script.
+
+### Development with installed libraries
+
+If Mango (with Vulkan and window support) and Iris are already installed,
+use `cmake --preset default` followed by `cmake --build --preset default`.
+For installed packages with the vcpkg toolchain use `vcpkg` in both commands.
+These presets share `build/`. Use a clean build directory when switching toolchains.
+
+### Updating the pins
+
+Each app owns its [dependency pins](cmake/standalone.cmake). To update a
+library, change its full Git commit and the SHA-256 of the corresponding
+`https://codeload.github.com/t0rakka/<library>/tar.gz/<commit>` archive
+together. Reconfigure and rebuild. The installed-package presets ignore the pins.
+
+### Windows packaging
+
+Run `cmake --build --preset standalone-vcpkg --target zip` to create
+`build-standalone-vcpkg/ifap.zip`. This builds `mango-compress` on demand.
+Installed builds require `mango-compress` on PATH.
 
 ### Linux runtime note
 

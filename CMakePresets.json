@@ -1,6 +1,9 @@
 {
     "version": 3,
-    "cmakeMinimumRequired": { "major": 3, "minor": 19 },
+    "cmakeMinimumRequired": {
+        "major": 3,
+        "minor": 19
+    },
     "configurePresets": [
         {
             "name": "ninja",
@@ -23,6 +26,25 @@
             "cacheVariables": {
                 "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
             }
+        },
+        {
+            "name": "standalone",
+            "description": "Pinned Mango and Iris with system dependencies",
+            "inherits": ["ninja"],
+            "binaryDir": "${sourceDir}/build-standalone",
+            "cacheVariables": {
+                "STANDALONE": "ON"
+            }
+        },
+        {
+            "name": "standalone-vcpkg",
+            "description": "Pinned Mango and Iris with vcpkg manifest",
+            "inherits": ["vcpkg"],
+            "binaryDir": "${sourceDir}/build-standalone-vcpkg",
+            "cacheVariables": {
+                "STANDALONE": "ON",
+                "VCPKG_MANIFEST_MODE": "ON"
+            }
         }
     ],
     "buildPresets": [
@@ -34,6 +56,16 @@
         {
             "name": "vcpkg",
             "configurePreset": "vcpkg",
+            "jobs": 0
+        },
+        {
+            "name": "standalone",
+            "configurePreset": "standalone",
+            "jobs": 0
+        },
+        {
+            "name": "standalone-vcpkg",
+            "configurePreset": "standalone-vcpkg",
             "jobs": 0
         }
     ]

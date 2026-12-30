@@ -4,6 +4,11 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
+option(STANDALONE "Build pinned Mango and Iris from source" OFF)
+if(STANDALONE)
+    include(cmake/standalone.cmake)
+endif()
+
 project(ifap LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -51,12 +56,17 @@ else()
     endif()
 endif()
 
-find_package(mango REQUIRED)
-find_package(iris 0.1 CONFIG REQUIRED)
+if(STANDALONE)
+    add_standalone_libraries(OFF)
+    set(compressor_arg "-DMANGO_COMPRESS=$<TARGET_FILE:mango-compress>")
+else()
+    find_package(mango REQUIRED)
+    find_package(iris 0.1 CONFIG REQUIRED)
+endif()
 target_link_libraries(ifap PRIVATE mango::mango iris::iris)
 
 # Hand-off zip for Windows drops: exe, runtime DLLs, and packed assets.
-# mango-compress must be on PATH. Each run replaces build/zip and build/ifap.zip.
+# Installed builds use mango-compress on PATH. Each run replaces build/zip and build/ifap.zip.
 if(WIN32)
     add_custom_target(zip
         COMMAND ${CMAKE_COMMAND}
@@ -65,6 +75,7 @@ if(WIN32)
             -DIFAP_DATA_DIR=${CMAKE_CURRENT_SOURCE_DIR}/data
             -DIFAP_STAGE_DIR=${CMAKE_CURRENT_BINARY_DIR}/zip
             -DIFAP_ZIP_FILE=${CMAKE_CURRENT_BINARY_DIR}/ifap.zip
+            ${compressor_arg}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/zip_windows.cmake
         DEPENDS ifap
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
